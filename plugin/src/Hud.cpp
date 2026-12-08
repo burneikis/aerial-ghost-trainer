@@ -193,6 +193,37 @@ void AerialGhostTrainer::DrawWorld(CanvasWrapper& c) {
                 drawCarBox(c, pr, ctr, t.orientation, withAlpha(kHint, a * 0.96f), BoxStyle::Dashed, u);
             }
         }
+        // Tornado mode: predicted nose trails (cyan = suggested steady spin, white = your current input)
+        if (TornadoMode() && *showStick_ && state_ == State::Running && tornado_.valid &&
+            tornadoTarget_ == nextJudge_ && nextJudge_ < targets_.size()) {
+            const double reach = std::max(150.0, hitboxHalf_.x + hitboxOffset_.x + 90.0);
+            auto nose = [&](const Q4& q) { return ctr + q.rotate({reach, 0, 0}); };
+            auto trail = [&](const std::vector<Q4>& path, LinearColor col, bool roofTicks) {
+                Vector2F prev, cur;
+                bool havePrev = pr.project(nose(carQ_), prev);
+                for (size_t i = 0; i < path.size(); ++i) {
+                    float a = 1.f - 0.6f * (float)i / std::max<size_t>(1, path.size());
+                    bool ok = pr.project(nose(path[i]), cur);
+                    if (ok && havePrev) line(c, prev, cur, 2.2f * u, withAlpha(col, a));
+                    if (ok && roofTicks && i % 3 == 2) {  // roof direction shows the twist along the spin
+                        Vector2F top;
+                        if (pr.project(nose(path[i]) + path[i].rotate({0, 0, 45}), top))
+                            line(c, cur, top, 1.6f * u, withAlpha(col, a));
+                    }
+                    prev = cur;
+                    havePrev = ok;
+                }
+                if (havePrev) disc(c, prev, 4.5f * u, col);
+            };
+            trail(tornado_.currentPath, withAlpha(kWhite, 0.55f), false);
+            trail(tornado_.path, withAlpha(kCyan, 0.9f), true);
+            Vector2F tn, tt;
+            const Q4& tq = targets_[nextJudge_].orientation;
+            if (pr.project(nose(tq), tn)) {
+                circle(c, tn, 8 * u, 2.f * u, kHint, 20);
+                if (pr.project(nose(tq) + tq.rotate({0, 0, 45}), tt)) line(c, tn, tt, 2.f * u, kHint);
+            }
+        }
         // Ghosts in flight (farthest first)
         // (bot mode: a bot hides just before it would touch your car; its wireframe takes over)
         const bool botsShowing = BotsWanted() && !botsFailed_ && !bots_.empty();
@@ -341,8 +372,10 @@ void AerialGhostTrainer::DrawHud(CanvasWrapper& c) {
 
 void AerialGhostTrainer::DrawStickPanel(CanvasWrapper& c, float x, float y, float s) {
     const Target& t = targets_[nextJudge_];
-    auto sgn = [&](int i) { return signCorr_[i] < -1e-4 ? -1.0 : 1.0; };  // input = sgn * local rotation
-    const int mode = std::clamp(*airRollMode_, 0, 3);
+    const V3 sg = InputSigns();  // input = sgn * local rotation
+    auto sgn = [&](int i) { return i == 0 ? sg.x : i == 1 ? sg.y : sg.z; };
+    const int mode = std::clamp(*airRollMode_, 0, 5);
+    const bool tornado = mode >= 4;
     const bool freeRoll = mode == 3;
     // Left air roll is input -1, i.e. local rotation sign -sgn(0); right is +sgn(0).
     const double leftLocal = -sgn(0);
@@ -351,8 +384,13 @@ void AerialGhostTrainer::DrawStickPanel(CanvasWrapper& c, float x, float y, floa
     InputHint hint = suggestInput(carQ_, t.orientation, allowNeg, allowPos, freeRoll, prevHintRoll_);
     if (!freeRoll) prevHintRoll_ = (int)hint.roll;
     float sRoll = (float)(sgn(0) * hint.roll), sPitch = (float)(sgn(1) * hint.pitch), sYaw = (float)(sgn(2) * hint.yaw);
+    if (tornado) {  // plan is already in input space
+        sRoll = (float)TornadoRoll();
+        sPitch = tornado_.valid ? (float)tornado_.pitch : 0.f;
+        sYaw = tornado_.valid ? (float)tornado_.yaw : 0.f;
+    }
 
-    const float w = 200 * s, h = 214 * s;
+    const float w = 200 * s, h = (tornado ? 250 : 214) * s;
     fill(c, x, y, w, h, kPanel);
     float k = 14 * s / baseGlyphH_;
     auto label = [&](float lx, float ly, const char* str, LinearColor col, bool center) {
@@ -383,9 +421,22 @@ void AerialGhostTrainer::DrawStickPanel(CanvasWrapper& c, float x, float y, floa
     label(rx1 + 10 * s, ry - 7 * s, "R", sugR ? kCyan : kLabel, true);
     disc(c, Vector2F{ctr.X + sRoll * R, ry}, 5 * s, kCyan);
     circle(c, Vector2F{ctr.X + inRoll_ * R, ry}, 7 * s, 2.f * s, inAirRoll_ ? kPink : kWhite, 20);
-    if (!freeRoll)
+    if (tornado) {
+        label(x + w / 2, ry + 9 * s, sugL ? "TORNADO: HOLD AIR ROLL L" : "TORNADO: HOLD AIR ROLL R", kCyan, true);
+        if (tornado_.valid && tornado_.horizon > 0.05) {
+            // How the player's current input would land vs the best steady stick.
+            char buf[64];
+            const bool onTrack = tornado_.currentError <= std::max(15.0, tornado_.error + 8.0);
+            std::snprintf(buf, sizeof buf, "YOURS %.0f DEG OFF", tornado_.currentError);
+            label(x + w / 2, ry + 27 * s, onTrack ? "ON TRACK, HOLD IT" : buf,
+                  onTrack ? tierColor(Tier::Good) : kPink, true);
+            std::snprintf(buf, sizeof buf, "BEST %.0f DEG IN %.1f s", tornado_.error, tornado_.horizon);
+            label(x + w / 2, ry + 45 * s, buf, kLabel, true);
+        }
+    } else if (!freeRoll) {
         label(x + w / 2, ry + 9 * s, sugL ? "HOLD AIR ROLL LEFT" : sugR ? "HOLD AIR ROLL RIGHT" : "NO AIR ROLL",
               sugL || sugR ? kCyan : kLabel, true);
+    }
 
     label(x + 10 * s, y + h - 22 * s, "o You", kWhite, false);
     label(x + w - 92 * s, y + h - 22 * s, "* Suggested", kCyan, false);

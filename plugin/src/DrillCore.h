@@ -118,6 +118,37 @@ struct InputHint {
 InputHint suggestInput(const Q4& car, const Q4& target, bool allowNegRoll, bool allowPosRoll, bool freeRoll,
                        int prevRoll = 0);
 
+// ---- Air control model (RocketSim constants), for the tornado-spin planner.
+// Everything is in "input space": component i of an angular velocity is the rate the car turns
+// about its roll / pitch / yaw axis in the direction a positive input of that axis would turn it.
+// sgn maps input space to the local rotation-vector space used by Q4 (local = sgn * input).
+struct AirState {
+    Q4 q;
+    V3 w;  // angular velocity (roll, pitch, yaw), rad/s, input space
+};
+constexpr double kMaxAngSpeed = 5.5;
+// One physics tick of air control with stick input (roll, pitch, yaw).
+void airStep(AirState& s, const V3& input, const V3& sgn, double dt);
+// Rotation the car still makes after all input is released (until damping stops it), input space.
+V3 coastRotation(const V3& w);
+Q4 fromRotationVector(const V3& v);
+double angleBetweenDeg(const Q4& a, const Q4& b);
+
+// Tornado spin plan: air roll is held the whole time (roll input fixed at -1 or +1) and the stick is
+// held still, so the car corkscrews around a steady axis. Picks the stick position that makes the car
+// pass through the target exactly when it arrives, and predicts where the player's current input
+// would end up.
+struct TornadoPlan {
+    bool valid = false;
+    double pitch = 0, yaw = 0;    // suggested stick (input space)
+    double error = 180;           // degrees off the target at arrival with the suggestion
+    double currentError = 180;    // ... with the player's current input held
+    double horizon = 0;           // seconds simulated
+    std::vector<Q4> path, currentPath;  // predicted orientations, evenly spaced up to the horizon
+};
+TornadoPlan planTornado(const AirState& now, const Q4& target, double timeLeft, double roll, const V3& sgn,
+                        const V3& currentInput, double prevPitch, double prevYaw);
+
 struct Errors { double pointing, twist, total; };  // degrees
 Errors orientationErrors(const Q4& car, const Q4& target);
 Tier tierFor(const Errors& e);

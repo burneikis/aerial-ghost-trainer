@@ -60,8 +60,9 @@ void AerialGhostTrainer::onLoad() {
                               0, true, 1)
         .bindTo(muteGhosts_);
     cvarManager->registerCvar("agt_air_roll_mode", "0",
-                              "Suggested input air roll: 0 directional both ways, 1 left only, 2 right only, 3 free air roll",
-                              true, true, 0, true, 3)
+                              "Suggested input air roll: 0 directional both ways, 1 left only, 2 right only, 3 free air "
+                              "roll, 4 tornado spin holding air roll left, 5 tornado spin holding air roll right",
+                              true, true, 0, true, 5)
         .bindTo(airRollMode_);
     cvarManager->registerCvar("agt_stick_invert_y", "0", "Flip the stick panel vertically", true, true, 0, true, 1)
         .bindTo(invertStickY_);
@@ -219,6 +220,7 @@ void AerialGhostTrainer::Start() {
     targets_ = buildTargets(cfg_);
     pace_ = 1.0;
     nextJudge_ = 0;
+    tornado_ = TornadoPlan{};
     stats_ = Stats{};
     clock_ = 0;
     lastPhysFrame_ = -1;
@@ -358,7 +360,7 @@ void AerialGhostTrainer::OnVehicleInput(CarWrapper car, void* params) {
     inYaw_ = in->Yaw;
     inRoll_ = in->Roll;
     inAirRoll_ = in->Handbrake != 0;
-    LearnInputSigns(*in, carQ_);
+    LearnInputSigns(*in, carQ_, dt);
 
 
     if (state_ != State::Running || dt <= 0) return;
@@ -369,6 +371,7 @@ void AerialGhostTrainer::OnVehicleInput(CarWrapper car, void* params) {
     sampleT_ = clock_;
     sampleQ_ = carQ_;
     clock_ += dt;
+    if (TornadoMode() && *showStick_ && ++tornadoTick_ % 6 == 0) UpdateTornadoPlan();  // ~20 Hz
 
     if (nextJudge_ >= targets_.size()) {
         state_ = State::Complete;
@@ -383,16 +386,39 @@ void AerialGhostTrainer::OnVehicleInput(CarWrapper car, void* params) {
     }
 }
 
-void AerialGhostTrainer::LearnInputSigns(const ControllerInput& in, const Q4& q) {
+void AerialGhostTrainer::LearnInputSigns(const ControllerInput& in, const Q4& q, double dt) {
     if (haveLearnQ_) {
         V3 d = (learnPrevQ_.conj() * q).rotationVector();  // local-frame rotation this tick
-        const double decay = 0.995;
-        signCorr_[0] = signCorr_[0] * decay + in.Roll * d.x;
-        signCorr_[1] = signCorr_[1] * decay + in.Pitch * d.y;
-        signCorr_[2] = signCorr_[2] * decay + in.Yaw * d.z;
+        if (dt > 0) omegaLocal_ = d * (1.0 / dt);
+        // Only learn while an axis is actually pushed, and never decay: the mapping is fixed by the game,
+        // and decaying toward 0 used to drop back to the default sign whenever an axis sat idle.
+        auto learn = [&](double& acc, float input, double rot) {
+            if (std::fabs(input) > 0.2f) acc = std::clamp(acc + input * rot, -2.0, 2.0);
+        };
+        learn(signCorr_[0], in.Roll, d.x);
+        learn(signCorr_[1], in.Pitch, d.y);
+        learn(signCorr_[2], in.Yaw, d.z);
     }
     learnPrevQ_ = q;
     haveLearnQ_ = true;
+}
+
+V3 AerialGhostTrainer::InputSigns() const {
+    return {signCorr_[0] < 0 ? -1.0 : 1.0, signCorr_[1] < 0 ? -1.0 : 1.0, signCorr_[2] < 0 ? -1.0 : 1.0};
+}
+
+void AerialGhostTrainer::UpdateTornadoPlan() {
+    if (nextJudge_ >= targets_.size()) { tornado_.valid = false; return; }
+    const Target& t = targets_[nextJudge_];
+    const V3 sg = InputSigns();
+    AirState now{carQ_, {sg.x * omegaLocal_.x, sg.y * omegaLocal_.y, sg.z * omegaLocal_.z}};
+    // Player's input as the physics sees it: free air roll (handbrake) turns yaw stick into roll.
+    V3 cur{inRoll_, inPitch_, inYaw_};
+    if (inAirRoll_ && std::fabs(inRoll_) < 0.01f) cur = {inYaw_, inPitch_, 0};
+    const bool same = tornado_.valid && tornadoTarget_ == nextJudge_;
+    double prevP = same ? tornado_.pitch : 0, prevY = same ? tornado_.yaw : 0;
+    tornadoTarget_ = nextJudge_;
+    tornado_ = planTornado(now, t.orientation, t.arrival - clock_, TornadoRoll(), sg, cur, prevP, prevY);
 }
 
 void AerialGhostTrainer::JudgeDue(double prevT, const Q4& prevQ, double curT, const Q4& curQ) {
@@ -588,9 +614,11 @@ void AerialGhostTrainer::RenderSettings() {
     if (ImGui::Checkbox("Show suggested input panel", &stick))
         gameWrapper->Execute([this, stick](GameWrapper*) { cvarManager->getCvar("agt_show_stick").setValue(stick); });
     static const char* rollModes[] = {"Directional air roll, both directions", "Air roll left only",
-                                      "Air roll right only", "Free air roll (analog)"};
-    int rm = std::clamp(*airRollMode_, 0, 3);
-    if (ImGui::Combo("Air roll", &rm, rollModes, 4)) {
+                                      "Air roll right only", "Free air roll (analog)",
+                                      "Tornado spin: always hold air roll left",
+                                      "Tornado spin: always hold air roll right"};
+    int rm = std::clamp(*airRollMode_, 0, 5);
+    if (ImGui::Combo("Air roll", &rm, rollModes, 6)) {
         int v = rm;
         gameWrapper->Execute([this, v](GameWrapper*) { cvarManager->getCvar("agt_air_roll_mode").setValue(v); });
     }
@@ -598,7 +626,11 @@ void AerialGhostTrainer::RenderSettings() {
         ImGui::SetTooltip("Directional: the panel tells you which air roll button to hold (or to let go)\n"
                           "and where to point the stick while rolling. Left/right only never suggests\n"
                           "the other button; it rolls the long way round instead.\n"
-                          "Free: proportional roll for free air roll players.");
+                          "Free: proportional roll for free air roll players.\n"
+                          "Tornado spin: keep air roll held the whole time and hold the stick still\n"
+                          "(usually the opposite way to your roll) so the car corkscrews around a steady\n"
+                          "axis. The suggestion picks the stick spot that spins you into the ghost right\n"
+                          "as it arrives; the cyan trail shows that spin, the white trail shows yours.");
     bool inv = *invertStickY_;
     if (ImGui::Checkbox("Flip stick Y", &inv))
         gameWrapper->Execute([this, inv](GameWrapper*) { cvarManager->getCvar("agt_stick_invert_y").setValue(inv); });

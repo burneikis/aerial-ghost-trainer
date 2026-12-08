@@ -1,3 +1,4 @@
+#include <chrono>
 // Native unit tests for DrillCore (build: see build.sh test)
 #include "../src/DrillCore.h"
 
@@ -144,6 +145,32 @@ int main() {
         Q4 half = Q4::axisAngleDeg({1, 0, 0}, 179);
         CHECK(suggestInput(id, half, true, true, false, -1).roll == -1);
         CHECK(suggestInput(id, half, true, true, false, 1).roll == 1);
+    }
+    // Air control model + tornado planner
+    {
+        const V3 sgn{1, 1, 1};
+        AirState st;
+        for (int i = 0; i < 120; ++i) airStep(st, {1, 0, 0}, sgn, 1.0 / 120);
+        CHECK(near(st.w.x, kMaxAngSpeed, 1e-6));                    // roll capped at 5.5 rad/s
+        for (int i = 0; i < 240; ++i) airStep(st, {0, 0, 0}, sgn, 1.0 / 120);
+        CHECK(std::fabs(st.w.x) < 0.1);                             // roll damps out
+        CHECK(coastRotation({1, 0, 0}).x > 0.15 && coastRotation({1, 0, 0}).x < 0.3);
+
+        // A target reachable by holding a constant input must be planned (nearly) exactly.
+        for (V3 in : {V3{-1, 0.5, -0.3}, V3{1, -0.4, 0.6}, V3{-1, 0, 0}, V3{1, 0.9, 0}}) {
+            AirState s0, s1;
+            s0.w = {0.5, -0.5, 1.0};
+            s1 = s0;
+            for (int i = 0; i < 36; ++i) airStep(s1, in, sgn, 1.0 / 30);
+            TornadoPlan p = planTornado(s0, s1.q, 1.2, in.x, sgn, {0, 0, 0}, 0, 0);
+            CHECK(p.valid && p.error < 4.0);
+            CHECK(p.currentError > p.error);
+            CHECK(!p.path.empty() && !p.currentPath.empty());
+        }
+        auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 20; ++i) planTornado(AirState{}, Q4::axisAngleDeg({0, 1, 0}, 120), 4.0, -1, sgn, {}, 0, 0);
+        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 20;
+        std::printf("planTornado (4 s horizon): %.2f ms\n", ms);
     }
     // Sound
     {

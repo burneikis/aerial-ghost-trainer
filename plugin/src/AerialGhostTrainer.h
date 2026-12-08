@@ -44,7 +44,11 @@ private:
     bool RocketLeagueFocused() const;
     bool InFreeplay() const;
     bool IsPausedNow() const;
-    void LearnInputSigns(const ControllerInput& in, const agt::Q4& q);
+    void LearnInputSigns(const ControllerInput& in, const agt::Q4& q, double dt);
+    agt::V3 InputSigns() const;  // input -> local rotation sign per axis (roll, pitch, yaw)
+    bool TornadoMode() const { return *airRollMode_ >= 4; }
+    double TornadoRoll() const { return *airRollMode_ == 5 ? 1.0 : -1.0; }  // air roll left = roll input -1
+    void UpdateTornadoPlan();
     bool BallCamOn();
     void SetBallCam(bool on);
 
@@ -91,7 +95,8 @@ private:
     std::shared_ptr<bool> pinCamera_ = std::make_shared<bool>(true);
     std::shared_ptr<float> hintTime_ = std::make_shared<float>(1.2f);
     std::shared_ptr<bool> showStick_ = std::make_shared<bool>(true);
-    std::shared_ptr<int> airRollMode_ = std::make_shared<int>(0);  // 0 DAR both, 1 left only, 2 right only, 3 free
+    std::shared_ptr<int> airRollMode_ = std::make_shared<int>(0);  // 0 DAR both, 1 left only, 2 right only, 3 free,
+    // 4 tornado (air roll left always held), 5 tornado (air roll right always held)
     std::shared_ptr<bool> invertStickY_ = std::make_shared<bool>(false);
     std::shared_ptr<bool> muteGhosts_ = std::make_shared<bool>(true);
     std::shared_ptr<int> ghostStyle_ = std::make_shared<int>(0);  // 0 bot cars, 1 wireframes, 2 both
@@ -127,7 +132,13 @@ private:
     // input for the suggested-stick panel
     float inPitch_ = 0, inYaw_ = 0, inRoll_ = 0;
     bool inAirRoll_ = false;
-    double signCorr_[3] = {0, 0, 0};  // learned sign of (input -> local rotation) for roll, pitch, yaw
+    // Learned sign of (input -> local rotation) for roll, pitch, yaw. Seeded with the UE-derived mapping
+    // (roll +1 = roll right = local -x, pitch +1 = nose up = local -y, yaw +1 = turn right = local +z).
+    double signCorr_[3] = {-0.05, -0.05, 0.05};
+    agt::V3 omegaLocal_;            // measured angular velocity, local rotation space (rad/s)
+    agt::TornadoPlan tornado_;      // latest tornado-spin plan (game thread)
+    int tornadoTick_ = 0;
+    size_t tornadoTarget_ = (size_t)-1;  // target index the plan is for
     int prevHintRoll_ = 0;  // last suggested directional roll (local sign), for hysteresis
     bool haveLearnQ_ = false;
     agt::Q4 learnPrevQ_;

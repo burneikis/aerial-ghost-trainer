@@ -52,6 +52,10 @@ TKO plugin (`original/`, RE notes in `re/SPEC.md`). Rocket League runs on Linux 
 - Spawning bots makes Free Play behave like a match (goals trigger replays/kickoff); keep bots away from the ball.
 - Destroy actors (RemovePlayer/RemovePRI) outside physics hooks (`gameWrapper->Execute`), except in onUnload.
 - `SetVehicleInput` pre-hook (caller CarWrapper, params = `ControllerInput*`) is the per-physics-tick entry point.
+- Input -> local rotation (`Q4::rotationVector` of conj(prev)*cur): roll +1 = local -x, pitch +1 = local -y,
+  yaw +1 = local +z (UE-derived, matches observed `signCorr`). Air roll left = Roll -1. Still learned at runtime.
+- Air control model in `DrillCore` (`airStep`) uses RocketSim constants (torque 400/130/95, damping 50/30/20
+  x 2pi/65536*1000, pitch/yaw damping x (1-|input|), |w| <= 5.5). Not yet verified in game against the drill car.
 
 ## Reverse engineering
 - Headless Ghidra: `tools/ghidra_12.2_PUBLIC/support/analyzeHeadless $PWD/tools/ghproj tko -process TKOAirRollPractice.dll -noanalysis -scriptPath tools/scripts -postScript DumpAll.java out.c`

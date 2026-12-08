@@ -141,6 +141,84 @@ InputHint suggestInput(const Q4& car, const Q4& target, bool allowNegRoll, bool 
     return {(double)bestDir, cl(bestRv.y / full), cl(bestRv.z / full)};
 }
 
+// ---------------------------------------------------------------- air control / tornado planner
+
+namespace {
+// RocketSim: CAR_AIR_CONTROL_TORQUE (pitch 130, yaw 95, roll 400), damping (30, 20, 50),
+// scaled by CAR_TORQUE_SCALE = 2 pi / 65536 * 1000. Pitch/yaw damping fades with stick deflection.
+constexpr double kTorqueScale = 2 * kPi / 65536 * 1000;
+const V3 kAirTorque{400 * kTorqueScale, 130 * kTorqueScale, 95 * kTorqueScale};
+const V3 kAirDamping{50 * kTorqueScale, 30 * kTorqueScale, 20 * kTorqueScale};
+}  // namespace
+
+Q4 fromRotationVector(const V3& v) {
+    double a = v.length();
+    if (a < 1e-12) return {1, v.x * 0.5, v.y * 0.5, v.z * 0.5};
+    double h = a * 0.5, k = std::sin(h) / a;
+    return {std::cos(h), v.x * k, v.y * k, v.z * k};
+}
+
+double angleBetweenDeg(const Q4& a, const Q4& b) {
+    double d = std::fabs(a.normalized().dot(b.normalized()));
+    return 2.0 * std::acos(std::min(1.0, d)) / kDeg;
+}
+
+void airStep(AirState& s, const V3& in, const V3& sgn, double dt) {
+    V3& w = s.w;
+    w.x += (kAirTorque.x * in.x - kAirDamping.x * w.x) * dt;
+    w.y += (kAirTorque.y * in.y - kAirDamping.y * (1 - std::fabs(in.y)) * w.y) * dt;
+    w.z += (kAirTorque.z * in.z - kAirDamping.z * (1 - std::fabs(in.z)) * w.z) * dt;
+    double m = w.length();
+    if (m > kMaxAngSpeed) w = w * (kMaxAngSpeed / m);
+    s.q = (s.q * fromRotationVector({sgn.x * w.x * dt, sgn.y * w.y * dt, sgn.z * w.z * dt})).normalized();
+}
+
+V3 coastRotation(const V3& w) {
+    return {w.x / kAirDamping.x, w.y / kAirDamping.y, w.z / kAirDamping.z};
+}
+
+TornadoPlan planTornado(const AirState& now, const Q4& target, double timeLeft, double roll, const V3& sgn,
+                        const V3& currentInput, double prevPitch, double prevYaw) {
+    TornadoPlan plan;
+    const double dt = 1.0 / 30.0, maxHorizon = 4.0;  // coarse steps: ~150 candidates per plan
+    const int steps = (int)std::ceil(std::clamp(timeLeft, 0.0, maxHorizon) / dt);
+    const int kPathPoints = 24;
+    plan.horizon = steps * dt;
+
+    auto simulate = [&](const V3& in, std::vector<Q4>* path) {
+        AirState st = now;
+        for (int i = 0; i < steps; ++i) {
+            airStep(st, in, sgn, dt);
+            if (path && (i + 1) % std::max(1, steps / kPathPoints) == 0) path->push_back(st.q);
+        }
+        return angleBetweenDeg(st.q, target);
+    };
+    // Stability: once the player follows a suggestion, keep suggesting it unless something is clearly better.
+    const double kStickCost = 6.0;  // degrees per unit of stick distance from the previous suggestion
+    double bestCost = 1e18;
+    auto consider = [&](double p, double y) {
+        double r = std::hypot(p, y);
+        if (r > 1.0) { p /= r; y /= r; }
+        double err = simulate({roll, p, y}, nullptr);
+        double cost = err + kStickCost * std::hypot(p - prevPitch, y - prevYaw);
+        if (cost < bestCost) { bestCost = cost; plan.pitch = p; plan.yaw = y; plan.error = err; }
+    };
+    consider(0, 0);
+    consider(prevPitch, prevYaw);
+    for (int a = 0; a < 24; ++a)
+        for (double m : {0.25, 0.5, 0.75, 1.0}) consider(m * std::cos(a * kPi / 12), m * std::sin(a * kPi / 12));
+    for (double step : {0.08, 0.03}) {
+        double cp = plan.pitch, cy = plan.yaw;
+        for (int i = -2; i <= 2; ++i)
+            for (int j = -2; j <= 2; ++j)
+                if (i || j) consider(cp + i * step, cy + j * step);
+    }
+    simulate({roll, plan.pitch, plan.yaw}, &plan.path);
+    plan.currentError = simulate(currentInput, &plan.currentPath);
+    plan.valid = true;
+    return plan;
+}
+
 Q4 slerp(Q4 a, Q4 b, double t) {
     double d = a.dot(b);
     if (d < 0) { b = {-b.w, -b.x, -b.y, -b.z}; d = -d; }
