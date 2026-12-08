@@ -341,13 +341,18 @@ void AerialGhostTrainer::DrawHud(CanvasWrapper& c) {
 
 void AerialGhostTrainer::DrawStickPanel(CanvasWrapper& c, float x, float y, float s) {
     const Target& t = targets_[nextJudge_];
-    V3 rv = (carQ_.conj() * t.orientation).rotationVector();  // local: x roll, y pitch, z yaw (radians)
-    auto sgn = [&](int i) { return signCorr_[i] < -1e-4 ? -1.0 : 1.0; };
-    auto cl = [](double v) { return (float)std::clamp(v, -1.0, 1.0); };
-    const double full = 0.9;  // radians of remaining rotation that maps to full stick
-    float sRoll = cl(sgn(0) * rv.x / full), sPitch = cl(sgn(1) * rv.y / full), sYaw = cl(sgn(2) * rv.z / full);
+    auto sgn = [&](int i) { return signCorr_[i] < -1e-4 ? -1.0 : 1.0; };  // input = sgn * local rotation
+    const int mode = std::clamp(*airRollMode_, 0, 3);
+    const bool freeRoll = mode == 3;
+    // Left air roll is input -1, i.e. local rotation sign -sgn(0); right is +sgn(0).
+    const double leftLocal = -sgn(0);
+    const bool allowNeg = mode == 0 || (mode == 1 && leftLocal < 0) || (mode == 2 && leftLocal > 0);
+    const bool allowPos = mode == 0 || (mode == 1 && leftLocal > 0) || (mode == 2 && leftLocal < 0);
+    InputHint hint = suggestInput(carQ_, t.orientation, allowNeg, allowPos, freeRoll, prevHintRoll_);
+    if (!freeRoll) prevHintRoll_ = (int)hint.roll;
+    float sRoll = (float)(sgn(0) * hint.roll), sPitch = (float)(sgn(1) * hint.pitch), sYaw = (float)(sgn(2) * hint.yaw);
 
-    const float w = 200 * s, h = 196 * s;
+    const float w = 200 * s, h = 214 * s;
     fill(c, x, y, w, h, kPanel);
     float k = 14 * s / baseGlyphH_;
     auto label = [&](float lx, float ly, const char* str, LinearColor col, bool center) {
@@ -370,12 +375,17 @@ void AerialGhostTrainer::DrawStickPanel(CanvasWrapper& c, float x, float y, floa
     disc(c, sug, 5 * s, kCyan);
     circle(c, you, 7 * s, 2.f * s, kWhite, 20);
 
-    // roll bar
+    // roll bar: L / R ends light up for the suggested air roll button
     const float ry = ctr.Y + R + 16 * s, rx0 = ctr.X - R, rx1 = ctr.X + R;
     fill(c, rx0, ry - 1 * s, rx1 - rx0, 2 * s, withAlpha(kWhite, 0.35f));
-    label(rx0 - 4 * s, ry - 7 * s, "R", kLabel, true);
+    const bool sugL = sRoll < -0.5f, sugR = sRoll > 0.5f;
+    label(rx0 - 10 * s, ry - 7 * s, "L", sugL ? kCyan : kLabel, true);
+    label(rx1 + 10 * s, ry - 7 * s, "R", sugR ? kCyan : kLabel, true);
     disc(c, Vector2F{ctr.X + sRoll * R, ry}, 5 * s, kCyan);
     circle(c, Vector2F{ctr.X + inRoll_ * R, ry}, 7 * s, 2.f * s, inAirRoll_ ? kPink : kWhite, 20);
+    if (!freeRoll)
+        label(x + w / 2, ry + 9 * s, sugL ? "HOLD AIR ROLL LEFT" : sugR ? "HOLD AIR ROLL RIGHT" : "NO AIR ROLL",
+              sugL || sugR ? kCyan : kLabel, true);
 
     label(x + 10 * s, y + h - 22 * s, "o You", kWhite, false);
     label(x + w - 92 * s, y + h - 22 * s, "* Suggested", kCyan, false);

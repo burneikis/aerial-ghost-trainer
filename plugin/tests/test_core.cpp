@@ -126,6 +126,25 @@ int main() {
         V3 r = Q4::axisAngleDeg({0, 1, 0}, 30).rotationVector();
         CHECK(near(r.y, 30 * 3.14159265358979 / 180, 1e-9) && near(r.x, 0) && near(r.z, 0));
     }
+    // Suggested input: directional air roll
+    {
+        Q4 id;
+        Q4 rollPos = Q4::axisAngleDeg({1, 0, 0}, 90), rollNeg = Q4::axisAngleDeg({1, 0, 0}, -90);
+        CHECK(suggestInput(id, rollPos, true, true, false).roll == 1);
+        CHECK(suggestInput(id, rollNeg, true, true, false).roll == -1);
+        CHECK(suggestInput(id, rollPos, true, false, false).roll == -1);   // only negative: the long way
+        CHECK(suggestInput(id, rollNeg, false, true, false).roll == 1);
+        CHECK(suggestInput(id, id, true, true, false).roll == 0);          // nothing to do: release
+        CHECK(suggestInput(id, Q4::axisAngleDeg({1, 0, 0}, 3), true, true, false).roll == 0);
+        InputHint p = suggestInput(id, Q4::axisAngleDeg({0, 1, 0}, 30), true, true, false);
+        CHECK(p.roll == 0 && p.pitch > 0.5 && near(p.yaw, 0, 1e-6));       // pure pitch: no roll
+        InputHint f = suggestInput(id, Q4::axisAngleDeg({1, 0, 0}, 30), false, false, true);
+        CHECK(f.roll > 0.5 && f.roll < 1);                                  // free roll is proportional
+        // stickiness: near 180 degrees both directions tie, keep the previous one
+        Q4 half = Q4::axisAngleDeg({1, 0, 0}, 179);
+        CHECK(suggestInput(id, half, true, true, false, -1).roll == -1);
+        CHECK(suggestInput(id, half, true, true, false, 1).roll == 1);
+    }
     // Sound
     {
         auto w = synthTierSound(Tier::Perfect, 0.4);

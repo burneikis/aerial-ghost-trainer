@@ -107,6 +107,17 @@ void reschedule(std::vector<Target>& targets, const DrillConfig& cfg, double pac
 bool hitboxesOverlap(const V3& originA, const Q4& qA, const V3& originB, const Q4& qB, const V3& offset,
                      const V3& half, double margin);
 
+// Suggested stick input to turn `car` into `target`, in local rotation space (positive = positive
+// component of the local rotation vector: x roll, y pitch, z yaw). Callers map signs to controller input.
+// Directional air roll: roll is -1, 0 or +1 (button held or not) and only the allowed directions are
+// used; it searches how far to roll (the long way round if needed) and aims pitch/yaw at what is left.
+// Free air roll: proportional roll on all three axes.
+struct InputHint {
+    double roll = 0, pitch = 0, yaw = 0;  // [-1, 1]
+};
+InputHint suggestInput(const Q4& car, const Q4& target, bool allowNegRoll, bool allowPosRoll, bool freeRoll,
+                       int prevRoll = 0);
+
 struct Errors { double pointing, twist, total; };  // degrees
 Errors orientationErrors(const Q4& car, const Q4& target);
 Tier tierFor(const Errors& e);

@@ -109,6 +109,38 @@ V3 Q4::rotationVector() const {
     return v * (angle / s);
 }
 
+InputHint suggestInput(const Q4& car, const Q4& target, bool allowNegRoll, bool allowPosRoll, bool freeRoll,
+                       int prevRoll) {
+    const double full = 0.9;  // radians of remaining rotation that maps to full stick
+    auto cl = [](double v) { return std::clamp(v, -1.0, 1.0); };
+    V3 rv = (car.conj() * target).rotationVector();
+    if (freeRoll) return {cl(rv.x / full), cl(rv.y / full), cl(rv.z / full)};
+
+    // Try "hold air roll in direction d for angle phi, then fix the rest with pitch/yaw". Holding the
+    // button and steering happen together, so the time is roughly the larger of the two; roll left
+    // over after releasing is expensive (pitch/yaw alone cannot twist the car quickly).
+    const double kPY = 1.3, kResidualRoll = 5.0, kStick = 0.35;  // stay with the current choice
+    double bestCost = 1e18;
+    int bestDir = 0;
+    V3 bestRv = rv;
+    auto consider = [&](int dir, double phi, const V3& res) {
+        double py = std::hypot(res.y, res.z) * kPY;
+        double cost = std::max(phi, py) + 0.3 * std::min(phi, py) + kResidualRoll * std::fabs(res.x);
+        if (dir == prevRoll) cost -= kStick;
+        if (cost < bestCost) { bestCost = cost; bestDir = dir; bestRv = res; }
+    };
+    consider(0, 0, rv);
+    for (int dir : {-1, 1}) {
+        if ((dir < 0 && !allowNegRoll) || (dir > 0 && !allowPosRoll)) continue;
+        for (int deg = 4; deg < 360; deg += 4) {
+            Q4 roll = Q4::axisAngleDeg({1, 0, 0}, dir * deg);
+            V3 res = roll.rotate(((car * roll).conj() * target).rotationVector());  // back to the car frame
+            consider(dir, deg * kDeg, res);
+        }
+    }
+    return {(double)bestDir, cl(bestRv.y / full), cl(bestRv.z / full)};
+}
+
 Q4 slerp(Q4 a, Q4 b, double t) {
     double d = a.dot(b);
     if (d < 0) { b = {-b.w, -b.x, -b.y, -b.z}; d = -d; }

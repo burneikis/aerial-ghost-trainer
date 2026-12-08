@@ -59,6 +59,10 @@ void AerialGhostTrainer::onLoad() {
     cvarManager->registerCvar("agt_mute_ghosts", "1", "Deactivate ghost bot car effects (engine/boost FX)", true, true,
                               0, true, 1)
         .bindTo(muteGhosts_);
+    cvarManager->registerCvar("agt_air_roll_mode", "0",
+                              "Suggested input air roll: 0 directional both ways, 1 left only, 2 right only, 3 free air roll",
+                              true, true, 0, true, 3)
+        .bindTo(airRollMode_);
     cvarManager->registerCvar("agt_stick_invert_y", "0", "Flip the stick panel vertically", true, true, 0, true, 1)
         .bindTo(invertStickY_);
     cvarManager->registerCvar("agt_dynamic", "1",
@@ -159,7 +163,9 @@ void AerialGhostTrainer::LogStatus() {
         " IsInOnlineGame=" + std::to_string(gameWrapper->IsInOnlineGame()) +
         " IsInGame=" + std::to_string(gameWrapper->IsInGame()) +
         " server=" + std::to_string(!sw.IsNull()) +
-        " localCar=" + std::to_string(!gameWrapper->GetLocalCar().IsNull()));
+        " localCar=" + std::to_string(!gameWrapper->GetLocalCar().IsNull()) +
+        " signCorr=" + std::to_string(signCorr_[0]) + "," + std::to_string(signCorr_[1]) + "," +
+        std::to_string(signCorr_[2]) + " airRollMode=" + std::to_string(*airRollMode_));
     std::string b = "[AGT] bots=" + std::to_string(bots_.size()) + " spawning=" + std::to_string(botsSpawning_) +
                     " failed=" + std::to_string(botsFailed_) + " style=" + std::to_string(*ghostStyle_);
     for (auto& g : bots_)
@@ -575,10 +581,24 @@ void AerialGhostTrainer::RenderSettings() {
     bool pin = *pinCamera_;
     if (ImGui::Checkbox("Pin practice camera", &pin))
         gameWrapper->Execute([this, pin](GameWrapper*) { cvarManager->getCvar("agt_pin_camera").setValue(pin); });
+
+    ImGui::Separator();
+    ImGui::TextUnformatted("Suggested input");
     bool stick = *showStick_;
-    if (ImGui::Checkbox("Show suggested input", &stick))
+    if (ImGui::Checkbox("Show suggested input panel", &stick))
         gameWrapper->Execute([this, stick](GameWrapper*) { cvarManager->getCvar("agt_show_stick").setValue(stick); });
-    ImGui::SameLine();
+    static const char* rollModes[] = {"Directional air roll, both directions", "Air roll left only",
+                                      "Air roll right only", "Free air roll (analog)"};
+    int rm = std::clamp(*airRollMode_, 0, 3);
+    if (ImGui::Combo("Air roll", &rm, rollModes, 4)) {
+        int v = rm;
+        gameWrapper->Execute([this, v](GameWrapper*) { cvarManager->getCvar("agt_air_roll_mode").setValue(v); });
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Directional: the panel tells you which air roll button to hold (or to let go)\n"
+                          "and where to point the stick while rolling. Left/right only never suggests\n"
+                          "the other button; it rolls the long way round instead.\n"
+                          "Free: proportional roll for free air roll players.");
     bool inv = *invertStickY_;
     if (ImGui::Checkbox("Flip stick Y", &inv))
         gameWrapper->Execute([this, inv](GameWrapper*) { cvarManager->getCvar("agt_stick_invert_y").setValue(inv); });
