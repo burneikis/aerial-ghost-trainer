@@ -53,6 +53,9 @@ void AerialGhostTrainer::onLoad() {
         .bindTo(hintTime_);
     cvarManager->registerCvar("agt_show_stick", "1", "Show the suggested-input stick panel", true, true, 0, true, 1)
         .bindTo(showStick_);
+    cvarManager->registerCvar("agt_ghost_style", "0", "Ghost look: 0 bot cars, 1 hitbox wireframes, 2 both", true, true,
+                              0, true, 2)
+        .bindTo(ghostStyle_);
     cvarManager->registerCvar("agt_stick_invert_y", "0", "Flip the stick panel vertically", true, true, 0, true, 1)
         .bindTo(invertStickY_);
 
@@ -84,6 +87,7 @@ void AerialGhostTrainer::onLoad() {
 }
 
 void AerialGhostTrainer::onUnload() {
+    unloading_ = true;
     Stop(true, "Plugin unloaded.");
     PlaySoundA(nullptr, nullptr, 0);
 }
@@ -187,6 +191,12 @@ void AerialGhostTrainer::Start() {
     rowWritten_ = false;
     userPaused_ = false;
     lastTier_ = Tier::None;
+    botsFailed_ = false;
+    if (BotsWanted()) {
+        if ((int)botPool_.size() < kBotPool && !botsSpawning_) SpawnGhostBots(car);
+    } else {
+        RemoveGhostBots();
+    }
     state_ = State::Aligning;
     SetMessage(std::string("Starting ") + difficultyName(cfg_.difficulty) + ", " +
                std::to_string(cfg_.targetCount) + " ghosts (seed " + std::to_string(cfg_.seed) + ").");
@@ -194,6 +204,7 @@ void AerialGhostTrainer::Start() {
 
 void AerialGhostTrainer::Stop(bool restore, const std::string& reason) {
     if (state_ == State::Idle) return;
+    RemoveGhostBots();
     if (state_ == State::Running && !rowWritten_ && stats_.judged > 0) WriteSessionRow("stopped");
     if (stats_.judged > 0) {
         lastSession_ = stats_;
@@ -228,7 +239,9 @@ void AerialGhostTrainer::TogglePause() {
 // ============================================================ game tick
 
 void AerialGhostTrainer::OnVehicleInput(CarWrapper car, void* params) {
-    if (state_ == State::Idle || car.IsNull() || !params) return;
+    if (car.IsNull() || !params) return;
+    if (GhostBotTick(car, static_cast<ControllerInput*>(params))) return;
+    if (state_ == State::Idle) return;
     if (car.memory_address != carAddr_) {
         CarWrapper local = gameWrapper->GetLocalCar();
         if (local.IsNull() || local.memory_address != carAddr_)
@@ -241,6 +254,7 @@ void AerialGhostTrainer::OnVehicleInput(CarWrapper car, void* params) {
     }
 
     auto* in = static_cast<ControllerInput*>(params);
+    RefreshGhostBots(car);
     pausedNow_ = userPaused_ || IsPausedNow();
 
     // Physics clock
@@ -284,7 +298,8 @@ void AerialGhostTrainer::OnVehicleInput(CarWrapper car, void* params) {
         haveLearnQ_ = false;
         if (state_ == State::Aligning) {
             car.SetRotation(Rotator{0, 0, 0});
-            if (dt > 0 && ++alignTicks_ >= kAlignTicks) {
+            bool botsReady = !BotsWanted() || botsFailed_ || !botsSpawning_;
+            if (dt > 0 && ++alignTicks_ >= kAlignTicks && botsReady) {
                 state_ = State::Running;
                 clock_ = 0;
                 haveSample_ = false;
@@ -490,6 +505,12 @@ void AerialGhostTrainer::RenderSettings() {
     if (ImGui::Combo("Targets per run", &li, lengthNames, 4)) {
         int v = lengths[li];
         gameWrapper->Execute([this, v](GameWrapper*) { cvarManager->getCvar("agt_run_length").setValue(v); });
+    }
+    static const char* styles[] = {"Bot cars", "Hitbox wireframes", "Both"};
+    int gs = std::clamp(*ghostStyle_, 0, 2);
+    if (ImGui::Combo("Ghost look", &gs, styles, 3)) {
+        int v = gs;
+        gameWrapper->Execute([this, v](GameWrapper*) { cvarManager->getCvar("agt_ghost_style").setValue(v); });
     }
     ImGui::TextDisabled("New settings apply at restart.");
 

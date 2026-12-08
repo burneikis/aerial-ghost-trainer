@@ -31,7 +31,7 @@ CXXFLAGS=(
     /I "$OUT/sdk-include" /I "$IMGUI" /I src
 )
 
-SRCS=(src/DrillCore.cpp src/AerialGhostTrainer.cpp src/Hud.cpp
+SRCS=(src/DrillCore.cpp src/AerialGhostTrainer.cpp src/Hud.cpp src/GhostBots.cpp
       "$IMGUI/imgui.cpp" "$IMGUI/imgui_draw.cpp" "$IMGUI/imgui_widgets.cpp")
 
 OBJS=()

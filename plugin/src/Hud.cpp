@@ -200,7 +200,7 @@ void AerialGhostTrainer::DrawWorld(CanvasWrapper& c) {
             }
         }
         // Ghosts in flight (farthest first)
-        for (size_t i = std::min(nextJudge_ + 6, targets_.size()); i-- > nextJudge_;) {
+        if (WireframesWanted()) for (size_t i = std::min(nextJudge_ + 6, targets_.size()); i-- > nextJudge_;) {
             const Target& t = targets_[i];
             V3 off;
             if (!ghostOffset(t, cfg_.travelTime, clock_, off)) continue;

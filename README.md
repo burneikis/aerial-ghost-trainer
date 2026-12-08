@@ -26,17 +26,20 @@ Reverse engineering + clean recreation of "TKO's Freeplay Directional Analog Tra
 - Contains self-promo strings (creator code TKO333, Twitch @TKOLive).
 
 ## Recreation: `plugin/` (Aerial Ghost Trainer)
-Clean-room rewrite from `re/SPEC.md`. Ghosts are drawn hitbox outlines (no bot cars, no memory
-patching, no promo). Same timings, spawn spots, judging, scoring and synthesized sounds as v2.3.3,
+Clean-room rewrite from `re/SPEC.md`. Ghosts are bot cars by default (`agt_ghost_style` 0), with
+hitbox wireframes (1) or both (2) as options. Bot collision is disabled with the SDK call
+`PrimitiveComponent::SetBlockRigidBody2(0)` (tested in game: no pushes), so no memory patching. No promo. Same timings, spawn spots, judging, scoring and synthesized sounds as v2.3.3,
 plus the "suggested input" stick panel from the older build in the video.
 
 - `src/DrillCore.*` pure logic (unit tested: `./build.sh test`)
 - `src/AerialGhostTrainer.*` hooks, car hold, camera pin, commands, settings window
 - `src/Hud.cpp` canvas HUD + outlines
+- `src/GhostBots.cpp` bot pool: spawn, re-validate every tick, drive, deferred removal
+- `tools/rcon.py` send console commands to the running game (BakkesMod RCON, port 9002)
 - Build: `plugin/build.sh` -> `plugin/build/AerialGhostTrainer.dll` (clang-cl + lld-link + xwin in `tools/xwin`)
 
 Install: copy the DLL into `<BakkesMod>/bakkesmod/plugins/`, then in the F6 console
 `plugin load aerialghosttrainer` (add the same line to `bakkesmod/cfg/plugins.cfg` to autoload).
 Commands: `agt_start`, `agt_restart`, `agt_pause`, `agt_stop`, `agt_status`.
 Cvars: `agt_difficulty` 0-3, `agt_run_length` 32/64/128/256, `agt_volume`, `agt_pin_camera`,
-`agt_hint_time`, `agt_show_stick`, `agt_stick_invert_y`. History: `bakkesmod/data/AerialGhostTrainer/sessions.csv`.
+`agt_hint_time`, `agt_ghost_style`, `agt_show_stick`, `agt_stick_invert_y`. History: `bakkesmod/data/AerialGhostTrainer/sessions.csv`.
