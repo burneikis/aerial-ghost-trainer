@@ -45,6 +45,8 @@ private:
     bool InFreeplay() const;
     bool IsPausedNow() const;
     void LearnInputSigns(const ControllerInput& in, const agt::Q4& q);
+    bool BallCamOn();
+    void SetBallCam(bool on);
 
     // HUD pieces (Hud.cpp)
     void DrawHud(CanvasWrapper& c);
@@ -82,6 +84,7 @@ private:
     uintptr_t carAddr_ = 0;
     Vector savedLoc_, savedVel_, savedAngVel_;
     Rotator savedRot_;
+    bool savedBallCam_ = false;
     Vector center_{0.f, 0.f, 700.f};
 
     // input for the suggested-stick panel

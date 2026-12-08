@@ -57,9 +57,9 @@ void AerialGhostTrainer::onLoad() {
         .bindTo(invertStickY_);
 
     cvarManager->registerNotifier("agt_start", [this](std::vector<std::string>) { Start(); },
-                                  "Start or restart the ghost drill", PERMISSION_FREEPLAY);
+                                  "Start or restart the ghost drill", PERMISSION_ALL);
     cvarManager->registerNotifier("agt_restart", [this](std::vector<std::string>) { Start(); },
-                                  "Restart the ghost drill with new positions", PERMISSION_FREEPLAY);
+                                  "Restart the ghost drill with new positions", PERMISSION_ALL);
     cvarManager->registerNotifier("agt_stop", [this](std::vector<std::string>) { Stop(true, "Practice stopped. Your car has been restored."); },
                                   "Stop the drill and restore your car", PERMISSION_ALL);
     cvarManager->registerNotifier("agt_pause", [this](std::vector<std::string>) { TogglePause(); },
@@ -72,7 +72,8 @@ void AerialGhostTrainer::onLoad() {
         [this](CarWrapper car, void* params, std::string) { OnVehicleInput(car, params); });
 
     for (const char* fn : {"Function Engine.Camera.DoUpdateCamera", "Function Engine.Camera.UpdateCamera",
-                           "Function ProjectX.Camera_X.UpdateCamera", "Function ProjectX.Camera_X.ClampPOV"}) {
+                           "Function ProjectX.Camera_X.UpdateCamera", "Function ProjectX.Camera_X.ClampPOV",
+                           "Function TAGame.Camera_TA.UpdateSwivel"}) {
         gameWrapper->HookEventWithCallerPost<ActorWrapper>(fn, [this](ActorWrapper, void*, std::string) {
             OnCameraUpdate();
         });
@@ -94,7 +95,11 @@ void AerialGhostTrainer::SetImGuiContext(uintptr_t ctx) {
 // ============================================================ helpers
 
 bool AerialGhostTrainer::InFreeplay() const {
-    return gameWrapper->IsInFreeplay() && !gameWrapper->IsInOnlineGame();
+    // Any offline session with a local car: normal Free Play, custom training, or workshop/custom
+    // maps (which BakkesMod does not report as Free Play or even as a game). Never online/replays.
+    if (gameWrapper->IsInOnlineGame() || gameWrapper->IsInReplay()) return false;
+    if (!gameWrapper->GetOnlineGame().IsNull()) return false;
+    return !gameWrapper->GetLocalCar().IsNull();
 }
 
 bool AerialGhostTrainer::RocketLeagueFocused() const {
@@ -107,6 +112,17 @@ bool AerialGhostTrainer::RocketLeagueFocused() const {
 
 bool AerialGhostTrainer::IsPausedNow() const {
     return gameWrapper->IsPaused() || gameWrapper->IsCursorVisible() != 0 || !RocketLeagueFocused();
+}
+
+bool AerialGhostTrainer::BallCamOn() {
+    // PRI::bUsingSecondaryCamera does not track ball cam reliably; the active camera state does.
+    CameraWrapper cam = gameWrapper->GetCamera();
+    return !cam.IsNull() && cam.GetCameraState().find("BallCam") != std::string::npos;
+}
+
+void AerialGhostTrainer::SetBallCam(bool on) {
+    PlayerControllerWrapper pc = gameWrapper->GetPlayerController();
+    if (!pc.IsNull()) pc.SetUsingSecondaryCamera(on ? 1 : 0);
 }
 
 void AerialGhostTrainer::SetMessage(const std::string& msg) {
@@ -123,13 +139,19 @@ void AerialGhostTrainer::LogStatus() {
                   difficultyName(cfg_.difficulty), stats_.judged, (int)targets_.size(),
                   (unsigned long long)stats_.score, stats_.accuracy(), stats_.bestCombo);
     LOG(buf);
+    ServerWrapper sw = gameWrapper->GetGameEventAsServer();
+    LOG(std::string("[AGT] IsInFreeplay=") + std::to_string(gameWrapper->IsInFreeplay()) +
+        " IsInOnlineGame=" + std::to_string(gameWrapper->IsInOnlineGame()) +
+        " IsInGame=" + std::to_string(gameWrapper->IsInGame()) +
+        " server=" + std::to_string(!sw.IsNull()) +
+        " localCar=" + std::to_string(!gameWrapper->GetLocalCar().IsNull()));
 }
 
 // ============================================================ commands
 
 void AerialGhostTrainer::Start() {
     if (!InFreeplay()) {
-        SetMessage("Open offline Free Play to start.");
+        SetMessage("Open offline Free Play (or an offline custom map) to start.");
         return;
     }
     CarWrapper car = gameWrapper->GetLocalCar();
@@ -143,6 +165,11 @@ void AerialGhostTrainer::Start() {
         savedRot_ = car.GetRotation();
         savedVel_ = car.GetVelocity();
         savedAngVel_ = car.GetAngularVelocity();
+        savedBallCam_ = BallCamOn();
+        if (savedBallCam_ && *pinCamera_) {
+            SetBallCam(false);
+            LOG("[AGT] Ball cam turned off for practice; it comes back when you stop.");
+        }
     } else if (state_ == State::Running && !rowWritten_ && stats_.judged > 0) {
         WriteSessionRow("stopped");
     }
@@ -181,6 +208,10 @@ void AerialGhostTrainer::Stop(bool restore, const std::string& reason) {
             car.SetVelocity(savedVel_);
             car.SetAngularVelocity(savedAngVel_, false);
         }
+        if (savedBallCam_ && !BallCamOn()) {
+            SetBallCam(true);
+            LOG("[AGT] Ball cam restored.");
+        }
     }
     state_ = State::Idle;
     userPaused_ = false;
@@ -205,7 +236,7 @@ void AerialGhostTrainer::OnVehicleInput(CarWrapper car, void* params) {
         return;  // some other car (e.g. a bot)
     }
     if (!InFreeplay()) {
-        Stop(false, "Practice stopped: left Free Play.");
+        Stop(false, "Practice stopped: left the offline session.");
         return;
     }
 
@@ -239,6 +270,9 @@ void AerialGhostTrainer::OnVehicleInput(CarWrapper car, void* params) {
     in->Jumped = 0;
     car.SetLocation(center_);
     car.SetVelocity(Vector{0.f, 0.f, 0.f});
+
+    // Ball cam fights the pinned camera; keep it off while practising (restored on stop).
+    if (*pinCamera_ && BallCamOn()) SetBallCam(false);
 
     Rotator r = car.GetRotation();
     carQ_ = Q4::fromRotator(r.Pitch, r.Yaw, r.Roll);
@@ -339,6 +373,11 @@ void AerialGhostTrainer::OnCameraUpdate() {
     const Rotator rot{(int)std::lround(pitchRad * 32768.0 / 3.14159265358979), 0, 0};
     const float fov = 90.f;
 
+    // The rendered view comes from the camera's cached POV, which the game fills from its own
+    // car-following view during UpdateCamera. Overwrite it directly so we always win.
+    cam.SetPOV(POV{loc, rot, fov});
+    cam.SetCurrentSwivel(Rotator{0, 0, 0});
+
     ActorWrapper camActor = cam.GetCameraAsActor();
     if (!camActor.IsNull()) {
         camActor.SetLocation(loc);
@@ -404,7 +443,7 @@ void AerialGhostTrainer::WriteSessionRow(const char* outcome) {
 // ============================================================ render entry (game thread)
 
 void AerialGhostTrainer::Render(CanvasWrapper canvas) {
-    if (state_ != State::Idle && !InFreeplay()) Stop(false, "Practice stopped: left Free Play.");
+    if (state_ != State::Idle && !InFreeplay()) Stop(false, "Practice stopped: left the offline session.");
     PublishSnapshot();
     if (state_ == State::Idle) return;
     DrawWorld(canvas);
