@@ -10,6 +10,17 @@ It is an independent reimplementation inspired by TKO's closed-source
 drill. No code, assets or promo from the original are included: the HUD is drawn with canvas
 primitives and the sounds are synthesized. All credit for the drill idea goes to TKO.
 
+![A ghost car flying in during a run](docs/drill-bots.jpg)
+
+## Screenshots
+The ghost bot hides just before it would touch your car, and its wireframe takes over at contact:
+
+![Bot ghost handing off to its wireframe](docs/ghost-handoff.jpg)
+
+Wireframe style (`agt_ghost_style 1`), with the dashed target outline on your car:
+
+![Wireframe ghosts](docs/drill-wireframes.jpg)
+
 ## Install
 1. Download `AerialGhostTrainer.dll` from the [latest release](../../releases/latest).
 2. Copy it into `<BakkesMod folder>/bakkesmod/plugins/` (BakkesMod window: File > Open BakkesMod folder).

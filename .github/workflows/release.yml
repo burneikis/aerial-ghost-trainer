@@ -9,6 +9,7 @@ permissions:
   contents: write
 
 env:
+  LLVM_VERSION: "20"
   XWIN_VERSION: "0.10.0"
   # Pinned: xwin 0.10.0 cannot splat the latest manifest SDK (10.0.26100, "unable to find x86_64 headers")
   WINSDK_VERSION: "10.0.22621"
@@ -21,11 +22,11 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install LLVM
+      - name: Install LLVM (MSVC STL needs Clang >= 19)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang-18 lld-18
-          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+          wget -qO llvm.sh https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh "$LLVM_VERSION"
+          echo "/usr/lib/llvm-$LLVM_VERSION/bin" >> "$GITHUB_PATH"
 
       - name: Cache xwin
         id: xwin-cache
