@@ -1,0 +1,104 @@
+// Native unit tests for DrillCore (build: see build.sh test)
+#include "../src/DrillCore.h"
+
+#include <cmath>
+#include <cstdio>
+#include <set>
+
+using namespace agt;
+
+static int failures = 0;
+#define CHECK(cond)                                                     \
+    do {                                                                \
+        if (!(cond)) { std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); ++failures; } \
+    } while (0)
+static bool near(double a, double b, double eps = 1e-6) { return std::fabs(a - b) <= eps; }
+
+int main() {
+    // Rotator round-trip and axis conventions (UE: yaw 16384 = facing +Y, pitch 16384 = nose up)
+    {
+        Q4 q = Q4::fromRotator(0, 16384, 0);
+        V3 f = q.rotate({1, 0, 0});
+        CHECK(near(f.x, 0, 1e-6) && near(f.y, 1, 1e-6));
+        q = Q4::fromRotator(4000, 0, 0);
+        CHECK(q.rotate({1, 0, 0}).z > 0.3);
+        for (int p : {-12000, -100, 0, 3000, 15000})
+            for (int y : {-30000, -5, 0, 9000, 32000})
+                for (int r : {-32000, -7000, 0, 500, 20000}) {
+                    int p2, y2, r2;
+                    Q4::fromRotator(p, y, r).toRotator(p2, y2, r2);
+                    Q4 a = Q4::fromRotator(p, y, r), b = Q4::fromRotator(p2, y2, r2);
+                    CHECK(orientationErrors(a, b).total < 0.05);
+                }
+    }
+    // Errors
+    {
+        Q4 id;
+        Errors e = orientationErrors(id, id);
+        CHECK(near(e.pointing, 0, 1e-4) && near(e.twist, 0, 1e-4) && near(e.total, 0, 1e-4));
+        e = orientationErrors(id, Q4::axisAngleDeg({1, 0, 0}, 40));  // pure roll
+        CHECK(near(e.pointing, 0, 1e-4) && near(e.twist, 40, 1e-3) && near(e.total, 40, 1e-3));
+        e = orientationErrors(id, Q4::axisAngleDeg({0, 0, 1}, 25));  // pure yaw
+        CHECK(near(e.pointing, 25, 1e-3) && near(e.twist, 0, 1e-3) && near(e.total, 25, 1e-3));
+        CHECK(tierFor(orientationErrors(id, Q4::axisAngleDeg({1, 0, 0}, 10))) == Tier::Perfect);
+        CHECK(tierFor(orientationErrors(id, Q4::axisAngleDeg({1, 0, 0}, 25))) == Tier::Great);
+        CHECK(tierFor(orientationErrors(id, Q4::axisAngleDeg({1, 0, 0}, 90))) == Tier::Good);
+        CHECK(tierFor(orientationErrors(id, Q4::axisAngleDeg({0, 1, 0}, 60))) == Tier::Miss);
+        CHECK(pointsFor(quality(orientationErrors(id, id))) == 300);
+    }
+    // Spot sampling: distinct, in range, deterministic
+    {
+        auto a = sampleSpotIndices(12345, 256), b = sampleSpotIndices(12345, 256);
+        CHECK(a == b);
+        std::set<int> s(a.begin(), a.end());
+        CHECK((int)s.size() == 256);
+        CHECK(*s.begin() >= 1 && *s.rbegin() <= kSpotCount);
+        auto all = sampleSpotIndices(7, kSpotCount);
+        std::set<int> sa(all.begin(), all.end());
+        CHECK((int)sa.size() == kSpotCount);
+        for (int i : {1, 50000, 100000}) {
+            Spot sp = spotFromIndex(i);
+            CHECK(sp.ahead >= 900 && sp.ahead <= 1600);
+            CHECK(std::fabs(sp.lateral) <= 450 && std::fabs(sp.vertical) <= 260);
+        }
+    }
+    // Targets + ghost flight
+    {
+        DrillConfig c = DrillConfig::forDifficulty(0, 32, 99);
+        auto ts = buildTargets(c);
+        CHECK((int)ts.size() == 32);
+        for (auto& t : ts) {  // Easy: roll only, within 45 deg
+            Errors e = orientationErrors(Q4{}, t.orientation);
+            CHECK(e.pointing < 1e-3 && e.total <= 45.001);
+        }
+        V3 o;
+        CHECK(!ghostOffset(ts[0], c.travelTime, -0.1, o));
+        CHECK(ghostOffset(ts[0], c.travelTime, 0.0, o) && near(o.x, ts[0].spot.ahead, 1e-9));
+        CHECK(ghostOffset(ts[0], c.travelTime, ts[0].arrival - 1e-6, o) && o.length() < 0.01);
+        CHECK(near(ts[3].arrival, 3 * 3.5 + 5.0));
+        DrillConfig h = DrillConfig::forDifficulty(3, 256, 5);
+        CHECK(near(h.interval, 1.3) && h.axisCount == 3);
+    }
+    // Stats
+    {
+        Stats s;
+        s.add(Tier::Perfect, 1.0, 300);
+        s.add(Tier::Good, 0.5, 150);
+        s.add(Tier::Miss, 0.0, 0);
+        s.add(Tier::Great, 0.8, 240);
+        CHECK(s.score == 690 && s.combo == 1 && s.bestCombo == 2 && near(s.accuracy(), 57.5));
+    }
+    // Suggested-input rotation vector
+    {
+        V3 r = Q4::axisAngleDeg({0, 1, 0}, 30).rotationVector();
+        CHECK(near(r.y, 30 * 3.14159265358979 / 180, 1e-9) && near(r.x, 0) && near(r.z, 0));
+    }
+    // Sound
+    {
+        auto w = synthTierSound(Tier::Perfect, 0.4);
+        CHECK(w.size() == 44 + (size_t)(0.24 * 48000) * 2);
+        CHECK(w[0] == 'R' && w[8] == 'W');
+    }
+    std::printf(failures ? "%d FAILURES\n" : "all tests passed\n", failures);
+    return failures ? 1 : 0;
+}

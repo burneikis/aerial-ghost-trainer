@@ -1,0 +1,124 @@
+#pragma once
+#include "pch.h"
+#include "DrillCore.h"
+
+#include <chrono>
+#include <mutex>
+
+#define AGT_VERSION "1.0.0"
+
+class AerialGhostTrainer : public BakkesMod::Plugin::BakkesModPlugin,
+                           public BakkesMod::Plugin::PluginSettingsWindow {
+public:
+    void onLoad() override;
+    void onUnload() override;
+
+    // PluginSettingsWindow (render thread)
+    void RenderSettings() override;
+    std::string GetPluginName() override { return "Aerial Ghost Trainer"; }
+    void SetImGuiContext(uintptr_t ctx) override;
+
+private:
+    enum class State { Idle, Aligning, Running, Complete };
+    using Clock = std::chrono::steady_clock;
+
+    // ---- commands (game thread)
+    void Start();
+    void Stop(bool restore, const std::string& reason);
+    void TogglePause();
+    void LogStatus();
+
+    // ---- hooks (game thread)
+    void OnVehicleInput(CarWrapper car, void* params);
+    void OnCameraUpdate();
+    void Render(CanvasWrapper canvas);
+
+    // ---- helpers
+    void JudgeDue(double prevT, const agt::Q4& prevQ, double curT, const agt::Q4& curQ);
+    void Judge(agt::Target& t, const agt::Q4& carQ);
+    void PlayTierSound(agt::Tier tier);
+    void RebuildSounds();
+    void WriteSessionRow(const char* outcome);
+    void SetMessage(const std::string& msg);
+    void PublishSnapshot();
+    bool RocketLeagueFocused() const;
+    bool InFreeplay() const;
+    bool IsPausedNow() const;
+    void LearnInputSigns(const ControllerInput& in, const agt::Q4& q);
+
+    // HUD pieces (Hud.cpp)
+    void DrawHud(CanvasWrapper& c);
+    void DrawWorld(CanvasWrapper& c);
+    void DrawStickPanel(CanvasWrapper& c, float x, float y, float s);
+
+    // ---- cvars
+    std::shared_ptr<int> difficulty_ = std::make_shared<int>(1);
+    std::shared_ptr<int> runLength_ = std::make_shared<int>(128);
+    std::shared_ptr<float> volume_ = std::make_shared<float>(0.4f);
+    std::shared_ptr<bool> pinCamera_ = std::make_shared<bool>(true);
+    std::shared_ptr<float> hintTime_ = std::make_shared<float>(1.2f);
+    std::shared_ptr<bool> showStick_ = std::make_shared<bool>(true);
+    std::shared_ptr<bool> invertStickY_ = std::make_shared<bool>(false);
+
+    // ---- session state (game thread only)
+    State state_ = State::Idle;
+    bool userPaused_ = false;
+    bool pausedNow_ = false;
+    agt::DrillConfig cfg_;
+    std::vector<agt::Target> targets_;
+    size_t nextJudge_ = 0;
+    agt::Stats stats_;
+    uint32_t lastSeed_ = 0;
+    double clock_ = 0;
+    int lastPhysFrame_ = -1;
+    int alignTicks_ = 0;
+    int hitches_ = 0;
+    bool haveSample_ = false;
+    double sampleT_ = 0;
+    agt::Q4 sampleQ_;
+    agt::Q4 carQ_;  // latest car orientation
+    bool rowWritten_ = false;
+
+    uintptr_t carAddr_ = 0;
+    Vector savedLoc_, savedVel_, savedAngVel_;
+    Rotator savedRot_;
+    Vector center_{0.f, 0.f, 700.f};
+
+    // input for the suggested-stick panel
+    float inPitch_ = 0, inYaw_ = 0, inRoll_ = 0;
+    bool inAirRoll_ = false;
+    double signCorr_[3] = {0, 0, 0};  // learned sign of (input -> local rotation) for roll, pitch, yaw
+    bool haveLearnQ_ = false;
+    agt::Q4 learnPrevQ_;
+
+    // judgement popup
+    agt::Tier lastTier_ = agt::Tier::None;
+    int lastPoints_ = 0;
+    int lastCombo_ = 0;
+    Clock::time_point lastJudgeAt_{};
+
+    std::string message_;
+    Clock::time_point messageAt_{};
+
+    float baseGlyphH_ = 0;
+
+    // sounds
+    std::vector<uint8_t> sounds_[5];
+    float soundsVolume_ = -1;
+
+    // ---- snapshot for the settings window (render thread)
+    struct Snapshot {
+        bool active = false, running = false, paused = false, complete = false;
+        std::string status;
+        agt::Stats stats;
+        int total = 0;
+        bool haveLast = false;
+        agt::Stats last;
+        std::string lastDifficulty;
+    };
+    std::mutex snapMutex_;
+    Snapshot snap_;
+    agt::Stats lastSession_;
+    std::string lastSessionDifficulty_;
+    bool haveLastSession_ = false;
+};
