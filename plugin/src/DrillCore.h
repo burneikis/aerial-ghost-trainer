@@ -58,6 +58,7 @@ struct DrillConfig {
     double angleRange = 150;   // +- degrees per randomised axis
     int axisCount = 2;         // number of randomised axes (1 = roll only)
     bool dynamic = true;       // adapt interval/travel time to hits and misses (see nextPace)
+    bool noseOnly = false;     // judge only where the nose points (tornado mode: twist is not controllable)
 
     static DrillConfig forDifficulty(int difficulty, int targetCount, uint32_t seed);
 };
@@ -134,23 +135,27 @@ V3 coastRotation(const V3& w);
 Q4 fromRotationVector(const V3& v);
 double angleBetweenDeg(const Q4& a, const Q4& b);
 
-// Tornado spin plan: air roll is held the whole time (roll input fixed at -1 or +1) and the stick is
-// held still, so the car corkscrews around a steady axis. Picks the stick position that makes the car
-// pass through the target exactly when it arrives, and predicts where the player's current input
-// would end up.
+// Tornado spin guidance: air roll is held the whole time (roll input fixed at -1 or +1). Only the nose
+// direction matters (which way up you are is not controllable while rolling): a plain roll spins
+// around the nose without moving it, so the stick is only needed to swing the nose onto the target
+// and to stop the swing there. noseSteer is a PD steering law that does exactly that; planTornado
+// compares the options for the next moment (steer, neutral, keep the previous advice), each followed
+// by steering, and prefers neutral / no change when they are about as good.
+void noseSteer(const AirState& s, const V3& noseTarget, const V3& sgn, double& pitch, double& yaw);
 struct TornadoPlan {
     bool valid = false;
-    double pitch = 0, yaw = 0;    // suggested stick (input space)
-    double error = 180;           // degrees off the target at arrival with the suggestion
-    double currentError = 180;    // ... with the player's current input held
-    double horizon = 0;           // seconds simulated
-    std::vector<Q4> path, currentPath;  // predicted orientations, evenly spaced up to the horizon
+    double pitch = 0, yaw = 0;  // stick to hold now (input space), exactly 0,0 = neutral
+    double error = 180;         // predicted nose degrees off the target's at arrival
+    double alignedIn = -1;      // seconds until the nose is within 10 degrees (-1 = not in time)
+    double horizon = 0;         // seconds until arrival (capped)
+    bool neutralNow() const { return pitch == 0 && yaw == 0; }
 };
 TornadoPlan planTornado(const AirState& now, const Q4& target, double timeLeft, double roll, const V3& sgn,
-                        const V3& currentInput, double prevPitch, double prevYaw);
+                        const TornadoPlan* previous = nullptr);
 
 struct Errors { double pointing, twist, total; };  // degrees
 Errors orientationErrors(const Q4& car, const Q4& target);
+Errors noseOnly(Errors e);  // drop the twist: total = pointing
 Tier tierFor(const Errors& e);
 double quality(const Errors& e);
 int pointsFor(double q);

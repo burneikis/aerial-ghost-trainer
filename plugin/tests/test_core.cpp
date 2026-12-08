@@ -156,19 +156,23 @@ int main() {
         CHECK(std::fabs(st.w.x) < 0.1);                             // roll damps out
         CHECK(coastRotation({1, 0, 0}).x > 0.15 && coastRotation({1, 0, 0}).x < 0.3);
 
-        // A target reachable by holding a constant input must be planned (nearly) exactly.
-        for (V3 in : {V3{-1, 0.5, -0.3}, V3{1, -0.4, 0.6}, V3{-1, 0, 0}, V3{1, 0.9, 0}}) {
-            AirState s0, s1;
-            s0.w = {0.5, -0.5, 1.0};
-            s1 = s0;
-            for (int i = 0; i < 36; ++i) airStep(s1, in, sgn, 1.0 / 30);
-            TornadoPlan p = planTornado(s0, s1.q, 1.2, in.x, sgn, {0, 0, 0}, 0, 0);
-            CHECK(p.valid && p.error < 4.0);
-            CHECK(p.currentError > p.error);
-            CHECK(!p.path.empty() && !p.currentPath.empty());
+        // Nose turns of any size settle within about a second and stay (roll keeps the nose still).
+        for (double ang : {30.0, 80.0, 150.0})
+            for (V3 ax : {V3{0, 1, 0}, V3{0, 0, 1}, V3{0, 0.7, 0.7}}) {
+                Q4 tg = Q4::axisAngleDeg(ax, ang) * Q4::axisAngleDeg({1, 0, 0}, 50);
+                TornadoPlan p = planTornado(AirState{}, tg, 2.0, -1, sgn);
+                CHECK(p.valid && !p.neutralNow() && p.error < 5.0 && p.alignedIn > 0 && p.alignedIn < 2.0);
+            }
+        // Already facing it (other twist): neutral.
+        {
+            AirState s0;
+            s0.w = {-5.5, 0, 0};
+            TornadoPlan p = planTornado(s0, Q4::axisAngleDeg({1, 0, 0}, 77), 2.0, -1, sgn);
+            CHECK(p.neutralNow() && p.error < 2.0 && p.alignedIn == 0);
         }
+        CHECK(noseOnly(orientationErrors(Q4{}, Q4::axisAngleDeg({1, 0, 0}, 120))).total < 1e-6);
         auto t0 = std::chrono::steady_clock::now();
-        for (int i = 0; i < 20; ++i) planTornado(AirState{}, Q4::axisAngleDeg({0, 1, 0}, 120), 4.0, -1, sgn, {}, 0, 0);
+        for (int i = 0; i < 20; ++i) planTornado(AirState{}, Q4::axisAngleDeg({0, 1, 0}, 120), 4.0, -1, sgn);
         double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 20;
         std::printf("planTornado (4 s horizon): %.2f ms\n", ms);
     }

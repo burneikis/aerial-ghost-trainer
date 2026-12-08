@@ -177,45 +177,77 @@ V3 coastRotation(const V3& w) {
     return {w.x / kAirDamping.x, w.y / kAirDamping.y, w.z / kAirDamping.z};
 }
 
-TornadoPlan planTornado(const AirState& now, const Q4& target, double timeLeft, double roll, const V3& sgn,
-                        const V3& currentInput, double prevPitch, double prevYaw) {
-    TornadoPlan plan;
-    const double dt = 1.0 / 30.0, maxHorizon = 4.0;  // coarse steps: ~150 candidates per plan
-    const int steps = (int)std::ceil(std::clamp(timeLeft, 0.0, maxHorizon) / dt);
-    const int kPathPoints = 24;
-    plan.horizon = steps * dt;
-
-    auto simulate = [&](const V3& in, std::vector<Q4>* path) {
-        AirState st = now;
-        for (int i = 0; i < steps; ++i) {
-            airStep(st, in, sgn, dt);
-            if (path && (i + 1) % std::max(1, steps / kPathPoints) == 0) path->push_back(st.q);
-        }
-        return angleBetweenDeg(st.q, target);
-    };
-    // Stability: once the player follows a suggestion, keep suggesting it unless something is clearly better.
-    const double kStickCost = 6.0;  // degrees per unit of stick distance from the previous suggestion
-    double bestCost = 1e18;
-    auto consider = [&](double p, double y) {
-        double r = std::hypot(p, y);
-        if (r > 1.0) { p /= r; y /= r; }
-        double err = simulate({roll, p, y}, nullptr);
-        double cost = err + kStickCost * std::hypot(p - prevPitch, y - prevYaw);
-        if (cost < bestCost) { bestCost = cost; plan.pitch = p; plan.yaw = y; plan.error = err; }
-    };
-    consider(0, 0);
-    consider(prevPitch, prevYaw);
-    for (int a = 0; a < 24; ++a)
-        for (double m : {0.25, 0.5, 0.75, 1.0}) consider(m * std::cos(a * kPi / 12), m * std::sin(a * kPi / 12));
-    for (double step : {0.08, 0.03}) {
-        double cp = plan.pitch, cy = plan.yaw;
-        for (int i = -2; i <= 2; ++i)
-            for (int j = -2; j <= 2; ++j)
-                if (i || j) consider(cp + i * step, cy + j * step);
+void noseSteer(const AirState& s, const V3& fT, const V3& sgn, double& pitch, double& yaw) {
+    const double kP = 5.0, kD = 2.0, kMaxSwing = 2.5;  // tuned in sim: 30-150 deg turns settle in ~1 s
+    V3 f = s.q.rotate({1, 0, 0});
+    V3 axis = f.cross(fT);
+    double sn = axis.length(), ang = std::atan2(sn, f.dot(fT));
+    double wantP = 0, wantY = 0;  // desired swing rate (input space)
+    if (sn > 1e-9) {
+        V3 b = s.q.conj().rotate(axis * (ang / sn));  // nose error as a local rotation vector
+        wantP = kP * sgn.y * b.y;
+        wantY = kP * sgn.z * b.z;
+        double m = std::hypot(wantP, wantY);
+        if (m > kMaxSwing) { wantP *= kMaxSwing / m; wantY *= kMaxSwing / m; }
+    } else if (ang > 1.0) {  // exactly backwards: any direction works
+        wantP = kMaxSwing;
     }
-    simulate({roll, plan.pitch, plan.yaw}, &plan.path);
-    plan.currentError = simulate(currentInput, &plan.currentPath);
+    pitch = (wantP - s.w.y) * kD;
+    yaw = (wantY - s.w.z) * kD;
+    double r = std::hypot(pitch, yaw);
+    if (r > 1.0) { pitch /= r; yaw /= r; }
+}
+
+TornadoPlan planTornado(const AirState& now, const Q4& target, double timeLeft, double roll, const V3& sgn,
+                        const TornadoPlan* previous) {
+    TornadoPlan plan;
+    const double dt = 1.0 / 60.0, maxHorizon = 4.0, kFirst = 0.2;
+    const int N = std::max(1, (int)std::ceil(std::clamp(timeLeft, 0.0, maxHorizon) / dt));
+    const int K = std::min(N, (int)std::lround(kFirst / dt));
+    plan.horizon = N * dt;
     plan.valid = true;
+
+    const V3 fT = target.rotate({1, 0, 0});
+    auto pointErr = [&](const Q4& q) { return safeAcosDeg(q.rotate({1, 0, 0}).dot(fT)); };
+    // Cost: nose error at arrival (a few degrees count as equal) + time spent not facing the target
+    // (degree-seconds, so facing it early matters) + small stick usage / change penalties.
+    const double kOk = 6.0, kFloor = 4.0, kEarly = 1.5, kStickUse = 1.0, kSwitchCost = 1.5;
+
+    struct Result { double cost, err, aligned; };
+    auto simulate = [&](double p, double y) {  // hold (p, y) for K steps, then steer
+        AirState st = now;
+        double acc = 0, aligned = pointErr(now.q) <= 10 ? 0.0 : -1.0;
+        for (int i = 0; i < N; ++i) {
+            double sp = p, sy = y;
+            if (i >= K) noseSteer(st, fT, sgn, sp, sy);
+            airStep(st, {roll, sp, sy}, sgn, dt);
+            double e = pointErr(st.q);
+            acc += std::max(0.0, e - kOk);
+            if (aligned < 0 && e <= 10) aligned = (i + 1) * dt;
+        }
+        double err = pointErr(st.q);
+        double cost = std::max(err, kFloor) + kEarly * acc * dt + kStickUse * std::hypot(p, y) * K * dt;
+        if (previous && previous->valid) cost += kSwitchCost * std::hypot(p - previous->pitch, y - previous->yaw);
+        return Result{cost, err, aligned};
+    };
+
+    double sp, sy;
+    noseSteer(now, fT, sgn, sp, sy);
+    if (std::hypot(sp, sy) < 0.12) sp = sy = 0;  // tiny corrections: just hold neutral
+    struct Option { double p, y; };
+    std::vector<Option> options{{sp, sy}, {0, 0}};
+    if (previous && previous->valid) options.push_back({previous->pitch, previous->yaw});
+    double best = 1e18;
+    for (const Option& o : options) {
+        Result r = simulate(o.p, o.y);
+        if (r.cost < best) {
+            best = r.cost;
+            plan.pitch = o.p;
+            plan.yaw = o.y;
+            plan.error = r.err;
+            plan.alignedIn = r.aligned;
+        }
+    }
     return plan;
 }
 
@@ -416,6 +448,12 @@ Errors orientationErrors(const Q4& carIn, const Q4& targetIn) {
     Q4 d{a.w - b.w, a.x - b.x, a.y - b.y, a.z - b.z}, s{a.w + b.w, a.x + b.x, a.y + b.y, a.z + b.z};
     double nd = std::sqrt(d.dot(d)), ns = std::sqrt(s.dot(s));
     e.total = 4.0 * std::atan2(nd, ns) / kDeg;
+    return e;
+}
+
+Errors noseOnly(Errors e) {
+    e.twist = 0;
+    e.total = e.pointing;
     return e;
 }
 

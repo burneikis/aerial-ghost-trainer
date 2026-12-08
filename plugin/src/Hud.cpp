@@ -193,37 +193,6 @@ void AerialGhostTrainer::DrawWorld(CanvasWrapper& c) {
                 drawCarBox(c, pr, ctr, t.orientation, withAlpha(kHint, a * 0.96f), BoxStyle::Dashed, u);
             }
         }
-        // Tornado mode: predicted nose trails (cyan = suggested steady spin, white = your current input)
-        if (TornadoMode() && *showStick_ && state_ == State::Running && tornado_.valid &&
-            tornadoTarget_ == nextJudge_ && nextJudge_ < targets_.size()) {
-            const double reach = std::max(150.0, hitboxHalf_.x + hitboxOffset_.x + 90.0);
-            auto nose = [&](const Q4& q) { return ctr + q.rotate({reach, 0, 0}); };
-            auto trail = [&](const std::vector<Q4>& path, LinearColor col, bool roofTicks) {
-                Vector2F prev, cur;
-                bool havePrev = pr.project(nose(carQ_), prev);
-                for (size_t i = 0; i < path.size(); ++i) {
-                    float a = 1.f - 0.6f * (float)i / std::max<size_t>(1, path.size());
-                    bool ok = pr.project(nose(path[i]), cur);
-                    if (ok && havePrev) line(c, prev, cur, 2.2f * u, withAlpha(col, a));
-                    if (ok && roofTicks && i % 3 == 2) {  // roof direction shows the twist along the spin
-                        Vector2F top;
-                        if (pr.project(nose(path[i]) + path[i].rotate({0, 0, 45}), top))
-                            line(c, cur, top, 1.6f * u, withAlpha(col, a));
-                    }
-                    prev = cur;
-                    havePrev = ok;
-                }
-                if (havePrev) disc(c, prev, 4.5f * u, col);
-            };
-            trail(tornado_.currentPath, withAlpha(kWhite, 0.55f), false);
-            trail(tornado_.path, withAlpha(kCyan, 0.9f), true);
-            Vector2F tn, tt;
-            const Q4& tq = targets_[nextJudge_].orientation;
-            if (pr.project(nose(tq), tn)) {
-                circle(c, tn, 8 * u, 2.f * u, kHint, 20);
-                if (pr.project(nose(tq) + tq.rotate({0, 0, 45}), tt)) line(c, tn, tt, 2.f * u, kHint);
-            }
-        }
         // Ghosts in flight (farthest first)
         // (bot mode: a bot hides just before it would touch your car; its wireframe takes over)
         const bool botsShowing = BotsWanted() && !botsFailed_ && !bots_.empty();
@@ -238,6 +207,10 @@ void AerialGhostTrainer::DrawWorld(CanvasWrapper& c) {
         }
     }
 
+    // Tornado mode: stick guide around your car (where to push the stick now, or keep it neutral)
+    if (TornadoMode() && *showStick_ && state_ == State::Running && tornado_.valid && tornadoTarget_ == nextJudge_)
+        DrawTornadoGuide(c, &pr, ctr, u);
+
     // Judgement ring
     if (lastTier_ != Tier::None) {
         float since = std::chrono::duration<float>(Clock::now() - lastJudgeAt_).count();
@@ -250,6 +223,57 @@ void AerialGhostTrainer::DrawWorld(CanvasWrapper& c) {
             }
         }
     }
+}
+
+void AerialGhostTrainer::DrawTornadoGuide(CanvasWrapper& c, const void* projector, const V3& ctr, float u) {
+    const Projector& pr = *static_cast<const Projector*>(projector);
+    Vector2F P;
+    if (!pr.project(ctr + carQ_.rotate(hitboxOffset_), P)) return;
+    const float R = 125 * u, fy = *invertStickY_ ? 1.f : -1.f;
+    auto at = [&](double pitch, double yaw) {
+        return Vector2F{P.X + (float)yaw * R, P.Y + fy * (float)pitch * R};
+    };
+    const TornadoPlan& t = tornado_;
+    const bool neutral = t.neutralNow();
+    const float off = std::hypot(inPitch_ - (float)t.pitch, inYaw_ - (float)t.yaw);
+    const bool matching = off < 0.25f;
+    const LinearColor good = tierColor(Tier::Good);
+    const LinearColor col = matching ? good : kCyan;
+    float k = 17 * u / baseGlyphH_;
+    auto label = [&](float lx, float ly, const std::string& str, LinearColor lc) {
+        Vector2F sz = c.GetStringSize(str, k, k);
+        c.SetColor(LinearColor{0, 0, 0, 160});
+        c.SetPosition(Vector2F{lx - sz.X / 2 + 1.5f * u, ly + 1.5f * u});
+        c.DrawString(str, k, k, false);
+        c.SetColor(lc);
+        c.SetPosition(Vector2F{lx - sz.X / 2, ly});
+        c.DrawString(str, k, k, false);
+    };
+
+    circle(c, P, R, 1.2f * u, withAlpha(kWhite, 0.22f), 64);
+    if (neutral) {
+        circle(c, P, 16 * u, 3.f * u, col, 28);
+        disc(c, P, 6 * u, col);
+    } else {
+        Vector2F tip = at(t.pitch, t.yaw);
+        float dx = tip.X - P.X, dy = tip.Y - P.Y, len = std::max(1.f, std::hypot(dx, dy));
+        float ux = dx / len, uy = dy / len, hl = 16 * u;
+        line(c, P, tip, 5.f * u, withAlpha(LinearColor{0, 0, 0, 255}, 0.4f));
+        line(c, P, tip, 3.5f * u, col);
+        c.FillTriangle(Vector2F{tip.X + ux * hl, tip.Y + uy * hl},
+                       Vector2F{tip.X - uy * hl * 0.6f, tip.Y + ux * hl * 0.6f},
+                       Vector2F{tip.X + uy * hl * 0.6f, tip.Y - ux * hl * 0.6f}, col);
+    }
+    // Your stick
+    circle(c, at(inPitch_, inYaw_), 9 * u, 2.5f * u, inRoll_ == 0 ? kPink : kWhite, 20);
+
+    char buf[96];
+    if (t.alignedIn == 0 && neutral) std::snprintf(buf, sizeof buf, "STICK NEUTRAL, NOSE ON");
+    else if (neutral) std::snprintf(buf, sizeof buf, "STICK NEUTRAL");
+    else if (t.alignedIn > 0) std::snprintf(buf, sizeof buf, "PUSH STICK, NOSE ON IN %.1fs", t.alignedIn);
+    else std::snprintf(buf, sizeof buf, "PUSH STICK");
+    label(P.X, P.Y + R + 10 * u, buf, col);
+    if (inRoll_ == 0) label(P.X, P.Y + R + 32 * u, TornadoRoll() < 0 ? "HOLD AIR ROLL LEFT" : "HOLD AIR ROLL RIGHT", kPink);
 }
 
 // ============================================================ screen HUD
@@ -424,13 +448,12 @@ void AerialGhostTrainer::DrawStickPanel(CanvasWrapper& c, float x, float y, floa
     if (tornado) {
         label(x + w / 2, ry + 9 * s, sugL ? "TORNADO: HOLD AIR ROLL L" : "TORNADO: HOLD AIR ROLL R", kCyan, true);
         if (tornado_.valid && tornado_.horizon > 0.05) {
-            // How the player's current input would land vs the best steady stick.
             char buf[64];
-            const bool onTrack = tornado_.currentError <= std::max(15.0, tornado_.error + 8.0);
-            std::snprintf(buf, sizeof buf, "YOURS %.0f DEG OFF", tornado_.currentError);
-            label(x + w / 2, ry + 27 * s, onTrack ? "ON TRACK, HOLD IT" : buf,
-                  onTrack ? tierColor(Tier::Good) : kPink, true);
-            std::snprintf(buf, sizeof buf, "BEST %.0f DEG IN %.1f s", tornado_.error, tornado_.horizon);
+            label(x + w / 2, ry + 27 * s, tornado_.neutralNow() ? "STICK NEUTRAL" : "PUSH STICK", kCyan, true);
+            if (tornado_.alignedIn >= 0)
+                std::snprintf(buf, sizeof buf, "NOSE ON IN %.1fs, %.0f DEG", tornado_.alignedIn, tornado_.error);
+            else
+                std::snprintf(buf, sizeof buf, "NOSE LANDS %.0f DEG OFF", tornado_.error);
             label(x + w / 2, ry + 45 * s, buf, kLabel, true);
         }
     } else if (!freeRoll) {

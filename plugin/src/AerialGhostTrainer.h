@@ -87,6 +87,7 @@ private:
     void DrawHud(CanvasWrapper& c);
     void DrawWorld(CanvasWrapper& c);
     void DrawStickPanel(CanvasWrapper& c, float x, float y, float s);
+    void DrawTornadoGuide(CanvasWrapper& c, const void* projector, const agt::V3& ctr, float u);
 
     // ---- cvars
     std::shared_ptr<int> difficulty_ = std::make_shared<int>(1);

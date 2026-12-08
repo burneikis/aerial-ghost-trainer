@@ -148,7 +148,8 @@ void AerialGhostTrainer::SetMessage(const std::string& msg) {
 }
 
 std::string AerialGhostTrainer::SessionLabel() const {
-    return std::string(difficultyName(cfg_.difficulty)) + (cfg_.dynamic ? " dynamic" : "");
+    return std::string(difficultyName(cfg_.difficulty)) + (cfg_.dynamic ? " dynamic" : "") +
+           (cfg_.noseOnly ? " nose-only" : "");
 }
 
 void AerialGhostTrainer::LogStatus() {
@@ -217,10 +218,12 @@ void AerialGhostTrainer::Start() {
     lastSeed_ = makeSeed(lastSeed_);
     cfg_ = DrillConfig::forDifficulty(*difficulty_, snapRunLength(*runLength_), lastSeed_);
     cfg_.dynamic = *dynamic_;
+    cfg_.noseOnly = TornadoMode();
     targets_ = buildTargets(cfg_);
     pace_ = 1.0;
     nextJudge_ = 0;
     tornado_ = TornadoPlan{};
+    tornadoTarget_ = (size_t)-1;
     stats_ = Stats{};
     clock_ = 0;
     lastPhysFrame_ = -1;
@@ -371,7 +374,7 @@ void AerialGhostTrainer::OnVehicleInput(CarWrapper car, void* params) {
     sampleT_ = clock_;
     sampleQ_ = carQ_;
     clock_ += dt;
-    if (TornadoMode() && *showStick_ && ++tornadoTick_ % 6 == 0) UpdateTornadoPlan();  // ~20 Hz
+    if (TornadoMode() && *showStick_ && ++tornadoTick_ % 2 == 0) UpdateTornadoPlan();
 
     if (nextJudge_ >= targets_.size()) {
         state_ = State::Complete;
@@ -412,13 +415,9 @@ void AerialGhostTrainer::UpdateTornadoPlan() {
     const Target& t = targets_[nextJudge_];
     const V3 sg = InputSigns();
     AirState now{carQ_, {sg.x * omegaLocal_.x, sg.y * omegaLocal_.y, sg.z * omegaLocal_.z}};
-    // Player's input as the physics sees it: free air roll (handbrake) turns yaw stick into roll.
-    V3 cur{inRoll_, inPitch_, inYaw_};
-    if (inAirRoll_ && std::fabs(inRoll_) < 0.01f) cur = {inYaw_, inPitch_, 0};
-    const bool same = tornado_.valid && tornadoTarget_ == nextJudge_;
-    double prevP = same ? tornado_.pitch : 0, prevY = same ? tornado_.yaw : 0;
+    TornadoPlan prev = tornadoTarget_ == nextJudge_ ? tornado_ : TornadoPlan{};
+    tornado_ = planTornado(now, t.orientation, t.arrival - clock_, TornadoRoll(), sg, &prev);
     tornadoTarget_ = nextJudge_;
-    tornado_ = planTornado(now, t.orientation, t.arrival - clock_, TornadoRoll(), sg, cur, prevP, prevY);
 }
 
 void AerialGhostTrainer::JudgeDue(double prevT, const Q4& prevQ, double curT, const Q4& curQ) {
@@ -433,6 +432,7 @@ void AerialGhostTrainer::JudgeDue(double prevT, const Q4& prevQ, double curT, co
 
 void AerialGhostTrainer::Judge(Target& t, const Q4& carQ) {
     Errors e = orientationErrors(carQ, t.orientation);
+    if (cfg_.noseOnly) e = noseOnly(e);
     t.e0 = e.pointing;
     t.e1 = e.twist;
     t.e2 = e.total;
@@ -627,10 +627,10 @@ void AerialGhostTrainer::RenderSettings() {
                           "and where to point the stick while rolling. Left/right only never suggests\n"
                           "the other button; it rolls the long way round instead.\n"
                           "Free: proportional roll for free air roll players.\n"
-                          "Tornado spin: keep air roll held the whole time and hold the stick still\n"
-                          "(usually the opposite way to your roll) so the car corkscrews around a steady\n"
-                          "axis. The suggestion picks the stick spot that spins you into the ghost right\n"
-                          "as it arrives; the cyan trail shows that spin, the white trail shows yours.");
+                          "Tornado spin: keep air roll held the whole time. A plain roll spins around\n"
+                          "your nose without moving it, so the stick is only for swinging the nose onto\n"
+                          "the ghost's and stopping it there. The ring around your car shows where to\n"
+                          "push right now (or STICK NEUTRAL). Only the nose direction is judged.");
     bool inv = *invertStickY_;
     if (ImGui::Checkbox("Flip stick Y", &inv))
         gameWrapper->Execute([this, inv](GameWrapper*) { cvarManager->getCvar("agt_stick_invert_y").setValue(inv); });
