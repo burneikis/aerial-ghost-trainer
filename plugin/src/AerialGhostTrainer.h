@@ -5,7 +5,9 @@
 #include <chrono>
 #include <mutex>
 
+#ifndef AGT_VERSION  // CI passes the git tag via build.sh
 #define AGT_VERSION "1.0.0"
+#endif
 
 class AerialGhostTrainer : public BakkesMod::Plugin::BakkesModPlugin,
                            public BakkesMod::Plugin::PluginSettingsWindow {

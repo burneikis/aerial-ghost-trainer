@@ -2,10 +2,12 @@
 # Cross-compile the BakkesMod plugin DLL on Linux with clang-cl + lld-link + xwin (MSVC CRT / Windows SDK).
 #   ./build.sh        -> build/AerialGhostTrainer.dll
 #   ./build.sh test   -> native unit tests for the drill logic
+# Env: XWIN (default ../tools/xwin, from `xwin --accept-license --arch x86_64 --sdk-version 10.0.22621 splat --output tools/xwin`),
+#      AGT_VERSION (overrides the version string in AerialGhostTrainer.h, e.g. 1.2.0)
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT=$(cd .. && pwd)
-XWIN=$ROOT/tools/xwin
+XWIN=${XWIN:-$ROOT/tools/xwin}
 SDK=$ROOT/third_party/BakkesModSDK
 IMGUI=$ROOT/third_party/BakkesmodPluginTemplate/IMGUI
 OUT=build
@@ -30,6 +32,9 @@ CXXFLAGS=(
     -imsvc "$XWIN/sdk/include/um" -imsvc "$XWIN/sdk/include/shared"
     /I "$OUT/sdk-include" /I "$IMGUI" /I src
 )
+if [[ -n "${AGT_VERSION:-}" ]]; then
+    CXXFLAGS+=("/DAGT_VERSION=\"$AGT_VERSION\"")
+fi
 
 SRCS=(src/DrillCore.cpp src/AerialGhostTrainer.cpp src/Hud.cpp src/GhostBots.cpp
       "$IMGUI/imgui.cpp" "$IMGUI/imgui_draw.cpp" "$IMGUI/imgui_widgets.cpp")

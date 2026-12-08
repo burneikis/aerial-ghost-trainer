@@ -9,6 +9,8 @@ TKO plugin (`original/`, RE notes in `re/SPEC.md`). Rocket League runs on Linux 
 - `plugin/src/GhostBots.cpp` bot ghosts; `plugin/src/Hud.cpp` canvas HUD + wireframes
 - `plugin/tools/rcon.py` send console commands to the running game
 - `re/decompiled.c` Ghidra output of the original; `tools/` portable Ghidra, JDK, xwin (MSVC CRT/SDK)
+- Public repo: `original/`, `re/`, `tools/` are gitignored (local only, never commit). `third_party/` are submodules.
+- Release: push a `v*` tag; `.github/workflows/release.yml` builds the DLL (version from tag) and publishes it.
 
 ## Build / test / deploy
 - `plugin/build.sh` (clang-cl + lld-link + xwin, /MT). `plugin/build.sh test` = native unit tests.

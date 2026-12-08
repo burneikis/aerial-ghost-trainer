@@ -1,5 +1,10 @@
 #!/usr/bin/env -S uv run --quiet --with websockets python3
-"""Send console commands to BakkesMod via its RCON plugin.  Usage: rcon.py "cmd1" "cmd2" ..."""
+"""Send console commands to BakkesMod via its RCON plugin.  Usage: rcon.py "cmd1" "cmd2" ...
+
+NOTE: the BakkesMod config path below is hardcoded for Rocket League under Steam Proton on Linux
+(default Steam library, app 252950). Edit CFG if your install lives elsewhere (e.g. on Windows:
+%APPDATA%/bakkesmod/bakkesmod/cfg/config.cfg). Port and password are read from that config.
+"""
 import asyncio
 import os
 import re

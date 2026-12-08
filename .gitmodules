@@ -1,0 +1,6 @@
+[submodule "third_party/BakkesModSDK"]
+	path = third_party/BakkesModSDK
+	url = https://github.com/bakkesmodorg/BakkesModSDK
+[submodule "third_party/BakkesmodPluginTemplate"]
+	path = third_party/BakkesmodPluginTemplate
+	url = https://github.com/Martinii89/BakkesmodPluginTemplate
