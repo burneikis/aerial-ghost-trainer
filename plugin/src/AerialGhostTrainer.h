@@ -102,6 +102,7 @@ private:
     std::shared_ptr<bool> muteGhosts_ = std::make_shared<bool>(true);
     std::shared_ptr<int> ghostStyle_ = std::make_shared<int>(0);  // 0 bot cars, 1 wireframes, 2 both
     std::shared_ptr<bool> dynamic_ = std::make_shared<bool>(true);  // adaptive timing
+    std::shared_ptr<bool> upwardOnly_ = std::make_shared<bool>(false);  // ghost noses level or above
     std::string SessionLabel() const;  // "Medium" or "Medium dynamic"
 
     // ---- session state (game thread only)

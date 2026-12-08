@@ -77,6 +77,11 @@ int main() {
         CHECK(ghostOffset(ts[0], 0.0, o) && near(o.x, ts[0].spot.ahead, 1e-9));
         CHECK(ghostOffset(ts[0], ts[0].arrival - 1e-6, o) && o.length() < 0.01);
         CHECK(near(ts[3].arrival, 3 * 3.5 + 5.0));
+        for (int d = 0; d <= 3; ++d) {  // upward only: nose never below the horizon
+            DrillConfig u = DrillConfig::forDifficulty(d, 256, 7 + d);
+            u.upwardOnly = true;
+            for (auto& t : buildTargets(u)) CHECK(t.orientation.rotate({1, 0, 0}).z >= 0);
+        }
         DrillConfig h = DrillConfig::forDifficulty(3, 256, 5);
         CHECK(near(h.interval, 1.3) && h.axisCount == 3);
     }

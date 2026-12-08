@@ -70,6 +70,9 @@ void AerialGhostTrainer::onLoad() {
                               "Dynamic timing: ghosts come faster after hits and slower after misses", true, true, 0,
                               true, 1)
         .bindTo(dynamic_);
+    cvarManager->registerCvar("agt_upward_only", "0",
+                              "Ghost noses only point level or upward (any heading, any roll)", true, true, 0, true, 1)
+        .bindTo(upwardOnly_);
 
     cvarManager->registerNotifier("agt_start", [this](std::vector<std::string>) { Start(); },
                                   "Start or restart the ghost drill", PERMISSION_ALL);
@@ -149,7 +152,7 @@ void AerialGhostTrainer::SetMessage(const std::string& msg) {
 
 std::string AerialGhostTrainer::SessionLabel() const {
     return std::string(difficultyName(cfg_.difficulty)) + (cfg_.dynamic ? " dynamic" : "") +
-           (cfg_.noseOnly ? " nose-only" : "");
+           (cfg_.noseOnly ? " nose-only" : "") + (cfg_.upwardOnly ? " upward" : "");
 }
 
 void AerialGhostTrainer::LogStatus() {
@@ -219,6 +222,7 @@ void AerialGhostTrainer::Start() {
     cfg_ = DrillConfig::forDifficulty(*difficulty_, snapRunLength(*runLength_), lastSeed_);
     cfg_.dynamic = *dynamic_;
     cfg_.noseOnly = TornadoMode();
+    cfg_.upwardOnly = *upwardOnly_;
     targets_ = buildTargets(cfg_);
     pace_ = 1.0;
     nextJudge_ = 0;
@@ -596,6 +600,12 @@ void AerialGhostTrainer::RenderSettings() {
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Starts at the difficulty's timing. Each hit brings ghosts 5%% faster,\n"
                           "each miss 10%% slower (range %.0f%% to %.0f%% speed).", 100.0 / kPaceMax, 100.0 / kPaceMin);
+    bool up = *upwardOnly_;
+    if (ImGui::Checkbox("Upward ghosts only", &up))
+        gameWrapper->Execute([this, up](GameWrapper*) { cvarManager->getCvar("agt_upward_only").setValue(up); });
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Ghost noses point level or above, never below the horizon,\n"
+                          "like a real aerial. Heading and roll stay random.");
     ImGui::TextDisabled("New settings apply at restart.");
 
     float vol = *volume_;

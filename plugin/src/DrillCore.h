@@ -59,6 +59,7 @@ struct DrillConfig {
     int axisCount = 2;         // number of randomised axes (1 = roll only)
     bool dynamic = true;       // adapt interval/travel time to hits and misses (see nextPace)
     bool noseOnly = false;     // judge only where the nose points (tornado mode: twist is not controllable)
+    bool upwardOnly = false;   // ghost noses never point below the horizon (any heading, any roll)
 
     static DrillConfig forDifficulty(int difficulty, int targetCount, uint32_t seed);
 };

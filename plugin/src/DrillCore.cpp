@@ -339,7 +339,7 @@ Spot spotFromIndex(int index) {
     return s;
 }
 
-Q4 randomOrientation(Rng& rng, const DrillConfig& cfg) {
+static Q4 randomOrientationAnyNose(Rng& rng, const DrillConfig& cfg) {
     int perm[3] = {0, 1, 2};
     std::swap(perm[2], perm[rng.next() % 3]);
     std::swap(perm[1], perm[rng.next() & 1]);
@@ -353,6 +353,16 @@ Q4 randomOrientation(Rng& rng, const DrillConfig& cfg) {
     Q4 q = Q4::axisAngleDeg({1, 0, 0}, angle[0]) *
            (Q4::axisAngleDeg({0, 1, 0}, angle[1]) * Q4::axisAngleDeg({0, 0, 1}, angle[2]));
     return q.normalized();
+}
+
+Q4 randomOrientation(Rng& rng, const DrillConfig& cfg) {
+    Q4 q = randomOrientationAnyNose(rng, cfg);
+    // Redraw (about half get rejected) so the allowed orientations keep their natural spread.
+    for (int tries = 0; cfg.upwardOnly && q.rotate({1, 0, 0}).z < 0; ++tries) {
+        if (tries >= 64) return Q4::axisAngleDeg({1, 0, 0}, (2 * rng.uniform() - 1) * cfg.angleRange);
+        q = randomOrientationAnyNose(rng, cfg);
+    }
+    return q;
 }
 
 std::vector<Target> buildTargets(const DrillConfig& cfg) {
