@@ -56,6 +56,9 @@ void AerialGhostTrainer::onLoad() {
     cvarManager->registerCvar("agt_ghost_style", "0", "Ghost look: 0 bot cars, 1 hitbox wireframes, 2 both", true, true,
                               0, true, 2)
         .bindTo(ghostStyle_);
+    cvarManager->registerCvar("agt_mute_ghosts", "1", "Deactivate ghost bot car effects (engine/boost FX)", true, true,
+                              0, true, 1)
+        .bindTo(muteGhosts_);
     cvarManager->registerCvar("agt_stick_invert_y", "0", "Flip the stick panel vertically", true, true, 0, true, 1)
         .bindTo(invertStickY_);
 
@@ -149,6 +152,24 @@ void AerialGhostTrainer::LogStatus() {
         " IsInGame=" + std::to_string(gameWrapper->IsInGame()) +
         " server=" + std::to_string(!sw.IsNull()) +
         " localCar=" + std::to_string(!gameWrapper->GetLocalCar().IsNull()));
+    std::string b = "[AGT] bots=" + std::to_string(bots_.size()) + " spawning=" + std::to_string(botsSpawning_) +
+                    " failed=" + std::to_string(botsFailed_) + " style=" + std::to_string(*ghostStyle_);
+    for (auto& g : bots_)
+        b += " {car=" + std::to_string(g.car != 0) + " body=" + std::to_string(g.loadoutDone) + "/" +
+             std::to_string(g.loadoutTries) + "}";
+    CarWrapper me = gameWrapper->GetLocalCar();
+    if (!me.IsNull()) {
+        ServerWrapper srv(me.GetGameEvent().memory_address);
+        if (!srv.IsNull()) {
+            b += " srvCars=" + std::to_string(srv.GetCars().Count()) + " srvPRIs=" + std::to_string(srv.GetPRIs().Count());
+            ArrayWrapper<PriWrapper> pris = srv.GetPRIs();
+            for (int i = 0; i < pris.Count(); ++i) {
+                PriWrapper p = pris.Get(i);
+                if (!p.IsNull()) b += " [bBot=" + std::to_string(p.GetbBot()) + "]";
+            }
+        }
+    }
+    LOG(b);
 }
 
 // ============================================================ commands
@@ -193,7 +214,7 @@ void AerialGhostTrainer::Start() {
     lastTier_ = Tier::None;
     botsFailed_ = false;
     if (BotsWanted()) {
-        if ((int)botPool_.size() < kBotPool && !botsSpawning_) SpawnGhostBots(car);
+        if ((int)bots_.size() < kBotPool && !botsSpawning_) SpawnGhostBots(car);
     } else {
         RemoveGhostBots();
     }
@@ -255,6 +276,7 @@ void AerialGhostTrainer::OnVehicleInput(CarWrapper car, void* params) {
 
     auto* in = static_cast<ControllerInput*>(params);
     RefreshGhostBots(car);
+    struct DriveAtEnd { AerialGhostTrainer* t; ~DriveAtEnd() { if (t->state_ != State::Idle) t->DriveGhostBots(); } } driveAtEnd{this};
     pausedNow_ = userPaused_ || IsPausedNow();
 
     // Physics clock

@@ -1,23 +1,61 @@
 // Ghost targets as real bot cars.
 //
 // Safety rules (learned the hard way):
-//  - Bot pointers are only trusted after being re-validated against the server's car list in the
-//    current player tick; destroyed bots (goal reset, freeplay reset) simply drop out of the pool.
-//  - Collision is disabled (SetBlockRigidBody2(0)) the moment a bot is adopted, and it is parked
-//    hidden away from the ball, so its AI never gets a chance to touch anything.
+//  - Nothing is cached across ticks except identities (PRI / car addresses). Every player tick the
+//    pool is re-validated against the server's PRI and car lists; anything gone simply drops out.
+//  - A bot's car can be replaced (e.g. when its body changes), so slots are keyed by PRI and the
+//    current car is looked up each tick. Any newly seen car gets collision off + hidden immediately.
+//  - Bot removal is deferred out of physics hooks (except on plugin unload).
 #include "pch.h"
 #include "AerialGhostTrainer.h"
+#include "bakkesmod/core/bot_loadout_structs.h"
+#include "bakkesmod/utilities/LoadoutUtilities.h"
 
 #include <algorithm>
 
 using namespace agt;
 
 namespace {
-constexpr int kSpawnTimeoutTicks = 360;   // ~3 s at 120 Hz
-constexpr int kReblockEveryTicks = 120;   // re-assert no-collision once a second
+constexpr int kSpawnTimeoutTicks = 360;  // ~3 s at 120 Hz
+constexpr int kMaintainEveryTicks = 120; // re-assert ghost settings / loadout once a second
+constexpr int kLoadoutTries = 8;
 const char* kGhostName = "Ghost";
 
-bool contains(const std::vector<uintptr_t>& v, uintptr_t a) { return std::find(v.begin(), v.end(), a) != v.end(); }
+template <class T>
+bool contains(const std::vector<T>& v, const T& a) { return std::find(v.begin(), v.end(), a) != v.end(); }
+
+bool loadoutData(CarWrapper& me, BotLoadoutData& out) {
+    PriWrapper pri = me.GetPRI();
+    if (pri.IsNull()) return false;
+    std::optional<pluginsdk::Loadout> lo = LoadoutUtilities::GetLoadoutFromPri(pri, me.GetLoadoutTeamIndex());
+    if (!lo) return false;
+    out = BotLoadoutData{};
+    out.team = (unsigned char)me.GetLoadoutTeamIndex();
+    for (const auto& [slot, item] : lo->items) {
+        if (item.product_id <= 0) continue;
+        out.products[(int)slot] = item.product_id;
+        for (const auto& a : item.attributes) {
+            BotLoadoutData::Attribute ba{};
+            if (a.type == pluginsdk::ItemAttribute::AttributeType::PAINT) ba.type = BotLoadoutData::Attribute::Type::PAINT;
+            else if (a.type == pluginsdk::ItemAttribute::AttributeType::ESPORT) ba.type = BotLoadoutData::Attribute::Type::ESPORTWHEEL;
+            else if (a.type == pluginsdk::ItemAttribute::AttributeType::SPECIALEDITION) ba.type = BotLoadoutData::Attribute::Type::SPECIALEDITION;
+            else continue;  // custom user colours cannot be cloned through the bot API
+            ba.value = a.value;
+            out.product_attributes[(int)slot].push_back(ba);
+        }
+    }
+    auto finish = [&](pluginsdk::Equipslot s) {
+        auto it = lo->items.find(s);
+        return it == lo->items.end() ? 0 : it->second.product_id;
+    };
+    out.team_finish_id = finish(pluginsdk::Equipslot::PAINTFINISH);
+    out.custom_finish_id = finish(pluginsdk::Equipslot::CUSTOMFINISH);
+    if (lo->paint_finish.team_paint) {
+        out.team_color_id = lo->paint_finish.team_paint->team_color_id;
+        out.custom_color_id = lo->paint_finish.team_paint->custom_color_id;
+    }
+    return true;
+}
 }  // namespace
 
 void AerialGhostTrainer::SpawnGhostBots(CarWrapper& me) {
@@ -27,127 +65,193 @@ void AerialGhostTrainer::SpawnGhostBots(CarWrapper& me) {
         SetMessage("Ghost cars unavailable here; using wireframes.");
         return;
     }
-    preSpawnCars_.clear();
-    ArrayWrapper<CarWrapper> cars = srv.GetCars();
-    for (int i = 0; i < cars.Count(); ++i) {
-        CarWrapper c = cars.Get(i);
-        if (!c.IsNull()) preSpawnCars_.push_back(c.memory_address);
+    prePRIs_.clear();
+    ArrayWrapper<PriWrapper> pris = srv.GetPRIs();
+    for (int i = 0; i < pris.Count(); ++i) {
+        PriWrapper p = pris.Get(i);
+        if (!p.IsNull()) prePRIs_.push_back(p.memory_address);
     }
-    int need = kBotPool - (int)botPool_.size();
+    int need = kBotPool - (int)bots_.size();
     for (int i = 0; i < need; ++i) srv.SpawnBot(me.GetLoadoutBody(), kGhostName);
     botsSpawning_ = need > 0;
     botWaitTicks_ = 0;
 }
 
+void AerialGhostTrainer::PrepareGhostCar(CarWrapper& c) {
+    PrimitiveComponentWrapper cc = c.GetCollisionComponent();
+    if (!cc.IsNull()) cc.SetBlockRigidBody2(0);  // never physically touch the player or the ball
+    PrimitiveComponentWrapper plate = c.GetNameplateMeshComponent();
+    if (!plate.IsNull()) plate.SetHiddenGame(1);
+    AIControllerWrapper ai = c.GetAIController();
+    if (!ai.IsNull()) ai.DoNothing();
+    if (*muteGhosts_) {
+        FXActorWrapper fx = c.GetFXActor();
+        if (!fx.IsNull()) fx.Deactivate2();
+    }
+}
+
 void AerialGhostTrainer::RefreshGhostBots(CarWrapper& me) {
-    if (botPool_.empty() && !botsSpawning_) return;
+    if (bots_.empty() && !botsSpawning_) return;
     ServerWrapper srv(me.GetGameEvent().memory_address);
     if (srv.IsNull()) {
-        botPool_.clear();
+        bots_.clear();
         botsSpawning_ = false;
         return;
     }
-    std::vector<uintptr_t> alive;
-    std::vector<uintptr_t> adopted;
+
+    // 1) PRIs that still exist (+ adopt new bot PRIs while spawning)
+    std::vector<uintptr_t> alivePRIs;
+    ArrayWrapper<PriWrapper> pris = srv.GetPRIs();
+    for (int i = 0; i < pris.Count(); ++i) {
+        PriWrapper p = pris.Get(i);
+        if (p.IsNull()) continue;
+        uintptr_t a = p.memory_address;
+        alivePRIs.push_back(a);
+        bool known = std::any_of(bots_.begin(), bots_.end(), [&](const GhostBot& b) { return b.pri == a; });
+        if (!known && botsSpawning_ && (int)bots_.size() < kBotPool && !contains(prePRIs_, a) && p.GetbBot())
+            { GhostBot nb; nb.pri = a; bots_.push_back(nb); }
+    }
+    bool lost = false;
+    bots_.erase(std::remove_if(bots_.begin(), bots_.end(),
+                               [&](const GhostBot& b) {
+                                   bool gone = !contains(alivePRIs, b.pri);
+                                   lost |= gone;
+                                   return gone;
+                               }),
+                bots_.end());
+
+    // 2) current car for each bot PRI
+    for (GhostBot& b : bots_) b.car = 0;
+    bool maintain = ++botMaintainTicks_ >= kMaintainEveryTicks;
+    if (maintain) botMaintainTicks_ = 0;
+    BotLoadoutData lod;
+    bool haveLod = false;
     ArrayWrapper<CarWrapper> cars = srv.GetCars();
-    bool reblock = ++botBlockTicks_ >= kReblockEveryTicks;
-    if (reblock) botBlockTicks_ = 0;
     for (int i = 0; i < cars.Count(); ++i) {
         CarWrapper c = cars.Get(i);
         if (c.IsNull() || c.memory_address == me.memory_address) continue;
-        uintptr_t a = c.memory_address;
-        bool ours = contains(botPool_, a);
-        bool fresh = !ours && botsSpawning_ && !contains(preSpawnCars_, a) &&
-                     (int)(botPool_.size() + adopted.size()) < kBotPool;
-        if (!ours && !fresh) continue;
-        if (fresh || reblock) {
-            PrimitiveComponentWrapper cc = c.GetCollisionComponent();
-            if (!cc.IsNull()) cc.SetBlockRigidBody2(0);
-        }
-        if (fresh) {
-            c.SetHidden2(1);
-            c.SetLocation(Vector{center_.X - 3000.f, center_.Y, center_.Z});
-            c.SetVelocity(Vector{0.f, 0.f, 0.f});
-            adopted.push_back(a);
-        } else {
-            alive.push_back(a);
+        PriWrapper p = c.GetPRI();
+        if (p.IsNull()) continue;
+        for (GhostBot& b : bots_) {
+            if (b.pri != p.memory_address) continue;
+            b.car = c.memory_address;
+            bool newCar = b.car != b.preparedCar;
+            if (newCar || maintain) PrepareGhostCar(c);
+            if (newCar) {
+                c.SetHidden2(1);
+                c.SetLocation(Vector{center_.X - 3000.f, center_.Y, center_.Z});
+                c.SetVelocity(Vector{0.f, 0.f, 0.f});
+                b.preparedCar = b.car;
+            }
+            // copy the player's loadout until the body matches
+            if (!b.loadoutDone && (newCar || maintain)) {
+                if (c.GetLoadoutBody() == me.GetLoadoutBody() && b.loadoutTries > 0) {
+                    b.loadoutDone = true;
+                } else if (b.loadoutTries < kLoadoutTries) {
+                    if (!haveLod) haveLod = loadoutData(me, lod);
+                    if (haveLod) gameWrapper->SetBotLoadout(p, lod);
+                    ++b.loadoutTries;
+                } else {
+                    b.loadoutDone = true;
+                    LOG("[AGT] A ghost car could not be given your car body.");
+                }
+            }
         }
     }
-    // keep pool order stable (slot index = position in pool)
-    std::vector<uintptr_t> pool;
-    for (uintptr_t a : botPool_)
-        if (contains(alive, a)) pool.push_back(a);
-    for (uintptr_t a : adopted) pool.push_back(a);
-    bool lost = pool.size() < botPool_.size();
-    botPool_ = std::move(pool);
 
     if (botsSpawning_) {
-        if ((int)botPool_.size() >= kBotPool) {
+        if ((int)bots_.size() >= kBotPool) {
             botsSpawning_ = false;
         } else if (++botWaitTicks_ > kSpawnTimeoutTicks) {
             botsSpawning_ = false;
-            if (botPool_.empty()) {
+            if (bots_.empty()) {
                 botsFailed_ = true;
                 SetMessage("Ghost cars did not spawn; using wireframes.");
             }
         }
     }
-    if (lost && botPool_.empty() && !botsSpawning_ && BotsWanted() && !botsFailed_) {
+    if (lost && bots_.empty() && !botsSpawning_ && BotsWanted() && !botsFailed_) {
         botsFailed_ = true;
         SetMessage("Ghost cars were removed by the game; using wireframes. Restart to respawn them.");
     }
 }
 
 bool AerialGhostTrainer::GhostBotTick(CarWrapper& car, ControllerInput* in) {
-    auto it = std::find(botPool_.begin(), botPool_.end(), car.memory_address);
-    if (it == botPool_.end()) return false;
-    const size_t slot = (size_t)(it - botPool_.begin());
-
-    *in = ControllerInput{};
-    car.SetVelocity(Vector{0.f, 0.f, 0.f});
-    car.SetAngularVelocity(Vector{0.f, 0.f, 0.f}, false);
-
-    if (state_ == State::Running && BotsWanted() && !botsFailed_) {
-        const size_t n = botPool_.size();
-        for (size_t i = nextJudge_; i < std::min(nextJudge_ + 6, targets_.size()); ++i) {
-            if (i % n != slot) continue;
-            V3 off;
-            if (!ghostOffset(targets_[i], cfg_.travelTime, clock_, off)) continue;
-            int p, y, r;
-            targets_[i].orientation.toRotator(p, y, r);
-            car.SetHidden2(0);
-            car.SetLocation(Vector{center_.X + (float)off.x, center_.Y + (float)off.y, center_.Z + (float)off.z});
-            car.SetRotation(Rotator{p, y, r});
+    // If a ghost's AI still ticks, give it no input; positioning happens in DriveGhostBots.
+    for (const GhostBot& b : bots_)
+        if (b.car == car.memory_address) {
+            *in = ControllerInput{};
             return true;
         }
+    return false;
+}
+
+// Called from the player's tick, right after RefreshGhostBots validated every bot car this tick.
+void AerialGhostTrainer::DriveGhostBots() {
+    const size_t n = bots_.size();
+    for (size_t slot = 0; slot < n; ++slot) {
+        if (!bots_[slot].car) continue;
+        CarWrapper car(bots_[slot].car);
+        car.SetVelocity(Vector{0.f, 0.f, 0.f});
+        car.SetAngularVelocity(Vector{0.f, 0.f, 0.f}, false);
+        bool placed = false;
+        if (state_ == State::Running && BotsWanted() && !botsFailed_) {
+            for (size_t i = nextJudge_; i < std::min(nextJudge_ + 6, targets_.size()) && !placed; ++i) {
+                if (i % n != slot) continue;
+                V3 off;
+                if (!ghostOffset(targets_[i], cfg_.travelTime, clock_, off)) continue;
+                int p, y, r;
+                targets_[i].orientation.toRotator(p, y, r);
+                car.SetHidden2(0);
+                car.SetLocation(Vector{center_.X + (float)off.x, center_.Y + (float)off.y, center_.Z + (float)off.z});
+                car.SetRotation(Rotator{p, y, r});
+                placed = true;
+            }
+        }
+        if (!placed) {  // parked: hidden, behind the camera, away from the ball
+            car.SetHidden2(1);
+            car.SetLocation(Vector{center_.X - 3000.f, center_.Y, center_.Z});
+            car.SetRotation(Rotator{0, 0, 0});
+        }
     }
-    // parked: hidden, behind the camera, away from the ball
-    car.SetHidden2(1);
-    car.SetLocation(Vector{center_.X - 3000.f, center_.Y, center_.Z});
-    car.SetRotation(Rotator{0, 0, 0});
-    return true;
 }
 
 void AerialGhostTrainer::RemoveGhostBots() {
     botsSpawning_ = false;
-    if (botPool_.empty()) return;
-    std::vector<uintptr_t> addrs = std::move(botPool_);
-    botPool_.clear();  // nothing drives these bots from now on
+    if (bots_.empty()) return;
+    std::vector<uintptr_t> pris;
+    for (const GhostBot& b : bots_) pris.push_back(b.pri);
+    bots_.clear();  // nothing drives these bots from now on
 
-    auto remove = [this, addrs]() {
+    auto remove = [this, pris]() {
         CarWrapper me = gameWrapper->GetLocalCar();
         if (me.IsNull()) return;
         ServerWrapper srv(me.GetGameEvent().memory_address);
         if (srv.IsNull()) return;
-        std::vector<AIControllerWrapper> toRemove;
-        ArrayWrapper<CarWrapper> cars = srv.GetCars();  // re-validate: only cars that still exist
+        // re-validate: only touch PRIs / cars that still exist right now
+        std::vector<uintptr_t> handled;
+        std::vector<AIControllerWrapper> controllers;
+        ArrayWrapper<CarWrapper> cars = srv.GetCars();
         for (int i = 0; i < cars.Count(); ++i) {
             CarWrapper c = cars.Get(i);
-            if (c.IsNull() || !contains(addrs, c.memory_address)) continue;
+            if (c.IsNull()) continue;
+            PriWrapper p = c.GetPRI();
+            if (p.IsNull() || !contains(pris, p.memory_address)) continue;
             AIControllerWrapper ai = c.GetAIController();
-            if (!ai.IsNull()) toRemove.push_back(ai);
+            if (!ai.IsNull()) {
+                controllers.push_back(ai);
+                handled.push_back(p.memory_address);
+            }
         }
-        for (auto& ai : toRemove) srv.RemovePlayer(ai);
+        std::vector<PriWrapper> orphanPRIs;
+        ArrayWrapper<PriWrapper> all = srv.GetPRIs();
+        for (int i = 0; i < all.Count(); ++i) {
+            PriWrapper p = all.Get(i);
+            if (!p.IsNull() && contains(pris, p.memory_address) && !contains(handled, p.memory_address))
+                orphanPRIs.push_back(p);
+        }
+        for (auto& ai : controllers) srv.RemovePlayer(ai);
+        for (auto& p : orphanPRIs) srv.RemovePRI(p);
     };
     // Never destroy actors from inside another car's physics hook; defer to the next game-thread slot.
     // On unload the plugin code is about to disappear, so do it now.

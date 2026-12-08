@@ -53,18 +53,26 @@ private:
     bool WireframesWanted() const { return *ghostStyle_ != 0 || botsFailed_; }
     void SpawnGhostBots(CarWrapper& me);
     void RefreshGhostBots(CarWrapper& me);  // validate pool + adopt newly spawned bots (player tick)
-    bool GhostBotTick(CarWrapper& car, ControllerInput* in);  // drive a ghost bot (its own tick)
+    void PrepareGhostCar(CarWrapper& c);    // no collision, no nameplate, no AI, muted FX
+    bool GhostBotTick(CarWrapper& car, ControllerInput* in);  // swallow a ghost bot's own input tick
+    void DriveGhostBots();  // position all ghosts (player tick, after RefreshGhostBots)
     void RemoveGhostBots();
-    bool GhostBotsReady() const { return (int)botPool_.size() >= kBotPool; }
 
+    struct GhostBot {
+        uintptr_t pri = 0;          // stable identity
+        uintptr_t car = 0;          // current car (re-resolved every player tick, 0 if none)
+        uintptr_t preparedCar = 0;  // car that already got collision off etc.
+        bool loadoutDone = false;
+        int loadoutTries = 0;
+    };
     static constexpr int kBotPool = 3;
-    std::vector<uintptr_t> botPool_;       // validated this tick against the server car list
-    std::vector<uintptr_t> preSpawnCars_;  // cars that existed before we spawned
+    std::vector<GhostBot> bots_;
+    std::vector<uintptr_t> prePRIs_;  // PRIs that existed before we spawned
     bool botsSpawning_ = false;
     bool botsFailed_ = false;
     bool unloading_ = false;
     int botWaitTicks_ = 0;
-    int botBlockTicks_ = 0;
+    int botMaintainTicks_ = 0;
 
     // HUD pieces (Hud.cpp)
     void DrawHud(CanvasWrapper& c);
@@ -79,6 +87,7 @@ private:
     std::shared_ptr<float> hintTime_ = std::make_shared<float>(1.2f);
     std::shared_ptr<bool> showStick_ = std::make_shared<bool>(true);
     std::shared_ptr<bool> invertStickY_ = std::make_shared<bool>(false);
+    std::shared_ptr<bool> muteGhosts_ = std::make_shared<bool>(true);
     std::shared_ptr<int> ghostStyle_ = std::make_shared<int>(0);  // 0 bot cars, 1 wireframes, 2 both
 
     // ---- session state (game thread only)
