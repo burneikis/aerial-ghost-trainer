@@ -79,6 +79,18 @@ int main() {
         DrillConfig h = DrillConfig::forDifficulty(3, 256, 5);
         CHECK(near(h.interval, 1.3) && h.axisCount == 3);
     }
+    // Hitbox overlap
+    {
+        V3 half{59, 42, 18}, off{14, 0, 21};
+        Q4 id;
+        CHECK(hitboxesOverlap({0, 0, 0}, id, {100, 0, 0}, id, off, half, 0));    // 118 long -> overlap
+        CHECK(!hitboxesOverlap({0, 0, 0}, id, {130, 0, 0}, id, off, half, 0));
+        CHECK(hitboxesOverlap({0, 0, 0}, id, {130, 0, 0}, id, off, half, 10));   // margin
+        CHECK(!hitboxesOverlap({0, 0, 0}, id, {0, 0, 50}, id, off, half, 0));    // 36 tall
+        Q4 tilt = Q4::axisAngleDeg({0, 1, 0}, 90);                               // nose up: long axis vertical
+        CHECK(hitboxesOverlap({0, 0, 0}, id, {0, 0, 70}, tilt, off, half, 0));
+        CHECK(!hitboxesOverlap({0, 0, 0}, id, {0, 0, 200}, tilt, off, half, 0));
+    }
     // Stats
     {
         Stats s;

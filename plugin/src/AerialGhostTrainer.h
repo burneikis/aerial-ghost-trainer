@@ -53,9 +53,13 @@ private:
     bool WireframesWanted() const { return *ghostStyle_ != 0 || botsFailed_; }
     void SpawnGhostBots(CarWrapper& me);
     void RefreshGhostBots(CarWrapper& me);  // validate pool + adopt newly spawned bots (player tick)
-    void PrepareGhostCar(CarWrapper& c);    // no collision, no nameplate, no AI, muted FX
+    void PrepareGhostCar(CarWrapper& c);
+    void ForceNoCollision(CarWrapper& c);    // no collision, no nameplate, no AI, muted FX
     bool GhostBotTick(CarWrapper& car, ControllerInput* in);  // swallow a ghost bot's own input tick
-    void DriveGhostBots();  // position all ghosts (player tick, after RefreshGhostBots)
+    void DriveGhostBots();
+    bool GhostTouchesCar(const agt::Target& t) const;  // would this ghost's hitbox touch the player's now?
+    agt::V3 hitboxHalf_{59.0, 42.1, 18.1};   // player's hitbox (Octane fallback), refreshed each tick
+    agt::V3 hitboxOffset_{13.9, 0.0, 20.8};  // position all ghosts (player tick, after RefreshGhostBots)
     void RemoveGhostBots();
 
     struct GhostBot {
@@ -64,6 +68,7 @@ private:
         uintptr_t preparedCar = 0;  // car that already got collision off etc.
         bool loadoutDone = false;
         int loadoutTries = 0;
+        bool visible = false;
     };
     static constexpr int kBotPool = 3;
     std::vector<GhostBot> bots_;

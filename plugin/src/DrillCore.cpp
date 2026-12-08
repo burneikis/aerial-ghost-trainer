@@ -235,6 +235,35 @@ bool ghostOffset(const Target& t, double travelTime, double now, V3& out) {
     return true;
 }
 
+// ---------------------------------------------------------------- hitbox overlap
+
+bool hitboxesOverlap(const V3& originA, const Q4& qA, const V3& originB, const Q4& qB, const V3& offset,
+                     const V3& halfIn, double margin) {
+    const V3 half{halfIn.x + margin, halfIn.y + margin, halfIn.z + margin};
+    const V3 ca = originA + qA.rotate(offset), cb = originB + qB.rotate(offset);
+    const V3 a[3] = {qA.rotate({1, 0, 0}), qA.rotate({0, 1, 0}), qA.rotate({0, 0, 1})};
+    const V3 b[3] = {qB.rotate({1, 0, 0}), qB.rotate({0, 1, 0}), qB.rotate({0, 0, 1})};
+    const double h[3] = {half.x, half.y, half.z};
+    const V3 d = cb - ca;
+    auto separated = [&](const V3& axisIn) {
+        double len = axisIn.length();
+        if (len < 1e-9) return false;  // degenerate cross product (parallel edges)
+        V3 axis = axisIn * (1.0 / len);
+        double ra = 0, rb = 0;
+        for (int i = 0; i < 3; ++i) {
+            ra += h[i] * std::fabs(a[i].dot(axis));
+            rb += h[i] * std::fabs(b[i].dot(axis));
+        }
+        return std::fabs(d.dot(axis)) > ra + rb;
+    };
+    for (int i = 0; i < 3; ++i)
+        if (separated(a[i]) || separated(b[i])) return false;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            if (separated(a[i].cross(b[j]))) return false;
+    return true;
+}
+
 // ---------------------------------------------------------------- judging
 
 Errors orientationErrors(const Q4& carIn, const Q4& targetIn) {

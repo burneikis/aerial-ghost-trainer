@@ -164,14 +164,8 @@ void AerialGhostTrainer::DrawWorld(CanvasWrapper& c) {
     if (size.X < 160 || size.Y < 120) return;
     float u = std::clamp(size.Y / 1080.f, 0.65f, 2.0f);
 
-    CarWrapper car = gameWrapper->GetLocalCar();
-    if (!car.IsNull() && car.memory_address == carAddr_) {
-        Vector ext = car.GetLocalCollisionExtent(), off = car.GetLocalCollisionOffset();
-        if (ext.X > 5 && ext.Y > 5 && ext.Z > 5 && ext.X < 500) {
-            g_hitbox.half = toV3(ext);
-            g_hitbox.offset = toV3(off);
-        }
-    }
+    g_hitbox.half = hitboxHalf_;
+    g_hitbox.offset = hitboxOffset_;
 
     Projector pr{&c};
     if (*pinCamera_) {
@@ -200,10 +194,13 @@ void AerialGhostTrainer::DrawWorld(CanvasWrapper& c) {
             }
         }
         // Ghosts in flight (farthest first)
-        if (WireframesWanted()) for (size_t i = std::min(nextJudge_ + 6, targets_.size()); i-- > nextJudge_;) {
+        // (bot mode: a bot hides just before it would touch your car; its wireframe takes over)
+        const bool botsShowing = BotsWanted() && !botsFailed_ && !bots_.empty();
+        for (size_t i = std::min(nextJudge_ + 6, targets_.size()); i-- > nextJudge_;) {
             const Target& t = targets_[i];
             V3 off;
             if (!ghostOffset(t, cfg_.travelTime, clock_, off)) continue;
+            if (!WireframesWanted() && botsShowing && !GhostTouchesCar(t)) continue;
             double age = clock_ - (t.arrival - cfg_.travelTime);
             float a = (float)std::clamp(age / 0.25, 0.0, 1.0) * 0.92f;
             drawCarBox(c, pr, ctr + off, t.orientation, withAlpha(kCyan, a), BoxStyle::Solid, u);

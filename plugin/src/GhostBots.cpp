@@ -16,6 +16,7 @@
 using namespace agt;
 
 namespace {
+constexpr double kContactMargin = 15.0;  // uu added around both hitboxes; hide the bot before any contact
 constexpr int kSpawnTimeoutTicks = 360;  // ~3 s at 120 Hz
 constexpr int kMaintainEveryTicks = 120; // re-assert ghost settings / loadout once a second
 constexpr int kLoadoutTries = 8;
@@ -77,9 +78,17 @@ void AerialGhostTrainer::SpawnGhostBots(CarWrapper& me) {
     botWaitTicks_ = 0;
 }
 
-void AerialGhostTrainer::PrepareGhostCar(CarWrapper& c) {
+// SetBlockRigidBody2 is a no-op when the flag already reads 0, but body changes (loadout copy) and
+// un-hiding rebuild the physics body with collision on. Toggling forces the update through.
+void AerialGhostTrainer::ForceNoCollision(CarWrapper& c) {
     PrimitiveComponentWrapper cc = c.GetCollisionComponent();
-    if (!cc.IsNull()) cc.SetBlockRigidBody2(0);  // never physically touch the player or the ball
+    if (cc.IsNull()) return;
+    cc.SetBlockRigidBody2(1);
+    cc.SetBlockRigidBody2(0);
+}
+
+void AerialGhostTrainer::PrepareGhostCar(CarWrapper& c) {
+    ForceNoCollision(c);  // never physically touch the player or the ball
     PrimitiveComponentWrapper plate = c.GetNameplateMeshComponent();
     if (!plate.IsNull()) plate.SetHiddenGame(1);
     AIControllerWrapper ai = c.GetAIController();
@@ -186,6 +195,13 @@ bool AerialGhostTrainer::GhostBotTick(CarWrapper& car, ControllerInput* in) {
     return false;
 }
 
+bool AerialGhostTrainer::GhostTouchesCar(const Target& t) const {
+    V3 off;
+    if (!ghostOffset(t, cfg_.travelTime, clock_, off)) return false;
+    V3 c{center_.X, center_.Y, center_.Z};
+    return hitboxesOverlap(c, carQ_, c + off, t.orientation, hitboxOffset_, hitboxHalf_, kContactMargin);
+}
+
 // Called from the player's tick, right after RefreshGhostBots validated every bot car this tick.
 void AerialGhostTrainer::DriveGhostBots() {
     const size_t n = bots_.size();
@@ -200,15 +216,21 @@ void AerialGhostTrainer::DriveGhostBots() {
                 if (i % n != slot) continue;
                 V3 off;
                 if (!ghostOffset(targets_[i], cfg_.travelTime, clock_, off)) continue;
+                if (GhostTouchesCar(targets_[i])) continue;  // about to touch: wireframe takes over
                 int p, y, r;
                 targets_[i].orientation.toRotator(p, y, r);
                 car.SetHidden2(0);
+                // Un-hiding re-enables the actor's collision, so turn rigid-body blocking off again
+                // every tick the ghost is visible (before this physics step runs).
+                if (!bots_[slot].visible) ForceNoCollision(car);
+                bots_[slot].visible = true;
                 car.SetLocation(Vector{center_.X + (float)off.x, center_.Y + (float)off.y, center_.Z + (float)off.z});
                 car.SetRotation(Rotator{p, y, r});
                 placed = true;
             }
         }
         if (!placed) {  // parked: hidden, behind the camera, away from the ball
+            bots_[slot].visible = false;
             car.SetHidden2(1);
             car.SetLocation(Vector{center_.X - 3000.f, center_.Y, center_.Z});
             car.SetRotation(Rotator{0, 0, 0});

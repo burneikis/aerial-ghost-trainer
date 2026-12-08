@@ -92,6 +92,11 @@ std::vector<Target> buildTargets(const DrillConfig& cfg);
 // Returns false if the ghost is not in flight (not yet spawned or already arrived).
 bool ghostOffset(const Target& t, double travelTime, double now, V3& out);
 
+// Oriented box (car hitbox) overlap test (separating axis theorem).
+// origin = car origin, offset = local hitbox centre offset, half = half extents; margin inflates both.
+bool hitboxesOverlap(const V3& originA, const Q4& qA, const V3& originB, const Q4& qB, const V3& offset,
+                     const V3& half, double margin);
+
 struct Errors { double pointing, twist, total; };  // degrees
 Errors orientationErrors(const Q4& car, const Q4& target);
 Tier tierFor(const Errors& e);

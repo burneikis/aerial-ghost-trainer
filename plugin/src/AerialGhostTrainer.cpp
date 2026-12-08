@@ -312,6 +312,13 @@ void AerialGhostTrainer::OnVehicleInput(CarWrapper car, void* params) {
 
     Rotator r = car.GetRotation();
     carQ_ = Q4::fromRotator(r.Pitch, r.Yaw, r.Roll);
+    {
+        Vector ext = car.GetLocalCollisionExtent(), off = car.GetLocalCollisionOffset();
+        if (ext.X > 5 && ext.Y > 5 && ext.Z > 5 && ext.X < 500) {
+            hitboxHalf_ = {ext.X, ext.Y, ext.Z};
+            hitboxOffset_ = {off.X, off.Y, off.Z};
+        }
+    }
 
     if (state_ == State::Aligning || pausedNow_) {
         in->Pitch = in->Yaw = in->Roll = 0;
@@ -336,6 +343,7 @@ void AerialGhostTrainer::OnVehicleInput(CarWrapper car, void* params) {
     inRoll_ = in->Roll;
     inAirRoll_ = in->Handbrake != 0;
     LearnInputSigns(*in, carQ_);
+
 
     if (state_ != State::Running || dt <= 0) return;
 
