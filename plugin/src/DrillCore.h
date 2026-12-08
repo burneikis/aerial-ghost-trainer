@@ -57,6 +57,7 @@ struct DrillConfig {
     double travelTime = 3.5;   // seconds a ghost is in flight (and lead-in before first arrival)
     double angleRange = 150;   // +- degrees per randomised axis
     int axisCount = 2;         // number of randomised axes (1 = roll only)
+    bool dynamic = true;       // adapt interval/travel time to hits and misses (see nextPace)
 
     static DrillConfig forDifficulty(int difficulty, int targetCount, uint32_t seed);
 };
@@ -75,6 +76,7 @@ const char* tierName(Tier t);
 struct Target {
     Q4 orientation;
     double arrival = 0;   // drill-clock seconds
+    double travel = 3.5;  // seconds in flight before arrival (spawns at arrival - travel)
     int spotIndex = 0;    // 1..kSpotCount
     Spot spot;
     bool judged = false;
@@ -90,7 +92,15 @@ std::vector<Target> buildTargets(const DrillConfig& cfg);
 
 // Ghost world position (relative to drill center) at time `now` for a target.
 // Returns false if the ghost is not in flight (not yet spawned or already arrived).
-bool ghostOffset(const Target& t, double travelTime, double now, V3& out);
+bool ghostOffset(const Target& t, double now, V3& out);
+
+// Dynamic timing. pace scales the difficulty's interval and travel time (1 = base, < 1 = faster).
+// A hit (any tier but Miss) speeds up, a miss slows down; settles around a ~65% hit rate.
+constexpr double kPaceMin = 0.4, kPaceMax = 2.0;
+double nextPace(double pace, Tier tier);
+// Re-time every target that has not spawned yet at `now` for the given pace. Ghosts already in
+// flight keep their schedule, so nothing on screen jumps.
+void reschedule(std::vector<Target>& targets, const DrillConfig& cfg, double pace, double now);
 
 // Oriented box (car hitbox) overlap test (separating axis theorem).
 // origin = car origin, offset = local hitbox centre offset, half = half extents; margin inflates both.

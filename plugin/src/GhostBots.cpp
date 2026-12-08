@@ -197,7 +197,7 @@ bool AerialGhostTrainer::GhostBotTick(CarWrapper& car, ControllerInput* in) {
 
 bool AerialGhostTrainer::GhostTouchesCar(const Target& t) const {
     V3 off;
-    if (!ghostOffset(t, cfg_.travelTime, clock_, off)) return false;
+    if (!ghostOffset(t, clock_, off)) return false;
     V3 c{center_.X, center_.Y, center_.Z};
     return hitboxesOverlap(c, carQ_, c + off, t.orientation, hitboxOffset_, hitboxHalf_, kContactMargin);
 }
@@ -215,7 +215,7 @@ void AerialGhostTrainer::DriveGhostBots() {
             for (size_t i = nextJudge_; i < std::min(nextJudge_ + 6, targets_.size()) && !placed; ++i) {
                 if (i % n != slot) continue;
                 V3 off;
-                if (!ghostOffset(targets_[i], cfg_.travelTime, clock_, off)) continue;
+                if (!ghostOffset(targets_[i], clock_, off)) continue;
                 if (GhostTouchesCar(targets_[i])) continue;  // about to touch: wireframe takes over
                 int p, y, r;
                 targets_[i].orientation.toRotator(p, y, r);

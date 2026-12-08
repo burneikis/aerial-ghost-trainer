@@ -94,6 +94,8 @@ private:
     std::shared_ptr<bool> invertStickY_ = std::make_shared<bool>(false);
     std::shared_ptr<bool> muteGhosts_ = std::make_shared<bool>(true);
     std::shared_ptr<int> ghostStyle_ = std::make_shared<int>(0);  // 0 bot cars, 1 wireframes, 2 both
+    std::shared_ptr<bool> dynamic_ = std::make_shared<bool>(true);  // adaptive timing
+    std::string SessionLabel() const;  // "Medium" or "Medium dynamic"
 
     // ---- session state (game thread only)
     State state_ = State::Idle;
@@ -105,6 +107,7 @@ private:
     agt::Stats stats_;
     uint32_t lastSeed_ = 0;
     double clock_ = 0;
+    double pace_ = 1.0;  // dynamic timing scale (1 = difficulty's base timing, < 1 = faster)
     int lastPhysFrame_ = -1;
     int alignTicks_ = 0;
     int hitches_ = 0;
@@ -148,6 +151,8 @@ private:
         std::string status;
         agt::Stats stats;
         int total = 0;
+        bool dynamic = false;
+        double pace = 1.0;
         bool haveLast = false;
         agt::Stats last;
         std::string lastDifficulty;

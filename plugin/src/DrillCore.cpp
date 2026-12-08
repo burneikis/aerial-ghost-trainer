@@ -221,18 +221,38 @@ std::vector<Target> buildTargets(const DrillConfig& cfg) {
         Target& t = out[i];
         t.orientation = randomOrientation(rng, cfg);
         t.arrival = i * cfg.interval + cfg.travelTime;
+        t.travel = cfg.travelTime;
         t.spotIndex = spots[i];
         t.spot = spotFromIndex(t.spotIndex);
     }
     return out;
 }
 
-bool ghostOffset(const Target& t, double travelTime, double now, V3& out) {
-    if (travelTime <= 0 || now < t.arrival - travelTime || now >= t.arrival) return false;
-    double s = clamp01((t.arrival - now) / travelTime);  // 1 at spawn, 0 at arrival
+bool ghostOffset(const Target& t, double now, V3& out) {
+    if (t.travel <= 0 || now < t.arrival - t.travel || now >= t.arrival) return false;
+    double s = clamp01((t.arrival - now) / t.travel);  // 1 at spawn, 0 at arrival
     double e = (3.0 - 2.0 * s) * s * s;
     out = {t.spot.ahead * s, t.spot.lateral * e, t.spot.vertical * e};
     return true;
+}
+
+// ---------------------------------------------------------------- dynamic timing
+
+double nextPace(double pace, Tier tier) {
+    if (tier == Tier::None) return pace;
+    return std::clamp(pace * (tier == Tier::Miss ? 1.10 : 0.95), kPaceMin, kPaceMax);
+}
+
+void reschedule(std::vector<Target>& targets, const DrillConfig& cfg, double pace, double now) {
+    size_t i = 0;
+    while (i < targets.size() && targets[i].arrival - targets[i].travel <= now) ++i;  // spawned already
+    double prev = i > 0 ? targets[i - 1].arrival : now;
+    for (; i < targets.size(); ++i) {
+        Target& t = targets[i];
+        t.travel = cfg.travelTime * pace;
+        t.arrival = std::max(prev + cfg.interval * pace, now + t.travel);
+        prev = t.arrival;
+    }
 }
 
 // ---------------------------------------------------------------- hitbox overlap

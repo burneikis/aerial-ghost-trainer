@@ -72,12 +72,33 @@ int main() {
             CHECK(e.pointing < 1e-3 && e.total <= 45.001);
         }
         V3 o;
-        CHECK(!ghostOffset(ts[0], c.travelTime, -0.1, o));
-        CHECK(ghostOffset(ts[0], c.travelTime, 0.0, o) && near(o.x, ts[0].spot.ahead, 1e-9));
-        CHECK(ghostOffset(ts[0], c.travelTime, ts[0].arrival - 1e-6, o) && o.length() < 0.01);
+        CHECK(!ghostOffset(ts[0], -0.1, o));
+        CHECK(ghostOffset(ts[0], 0.0, o) && near(o.x, ts[0].spot.ahead, 1e-9));
+        CHECK(ghostOffset(ts[0], ts[0].arrival - 1e-6, o) && o.length() < 0.01);
         CHECK(near(ts[3].arrival, 3 * 3.5 + 5.0));
         DrillConfig h = DrillConfig::forDifficulty(3, 256, 5);
         CHECK(near(h.interval, 1.3) && h.axisCount == 3);
+    }
+    // Dynamic timing
+    {
+        CHECK(nextPace(1.0, Tier::Perfect) < 1.0 && nextPace(1.0, Tier::Good) < 1.0);
+        CHECK(nextPace(1.0, Tier::Miss) > 1.0 && nextPace(1.0, Tier::None) == 1.0);
+        CHECK(near(nextPace(kPaceMin, Tier::Perfect), kPaceMin) && near(nextPace(kPaceMax, Tier::Miss), kPaceMax));
+        DrillConfig c = DrillConfig::forDifficulty(1, 16, 7);  // interval 2.6, travel 3.5
+        auto ts = buildTargets(c);
+        const double now = 3.0;  // targets 0 and 1 in flight (spawn 0, 2.6), 2+ not spawned (5.2)
+        auto before = ts;
+        reschedule(ts, c, 0.5, now);
+        CHECK(near(ts[0].arrival, before[0].arrival) && near(ts[1].arrival, before[1].arrival));
+        CHECK(near(ts[1].travel, 3.5) && near(ts[2].travel, 1.75));
+        CHECK(near(ts[2].arrival, ts[1].arrival + 1.3) && near(ts[3].arrival, ts[2].arrival + 1.3));
+        CHECK(ts[2].arrival - ts[2].travel >= now);
+        reschedule(ts, c, 2.0, now);  // slower: interval 5.2, travel 7
+        CHECK(near(ts[2].arrival, before[1].arrival + 5.2) && near(ts[2].travel, 7.0));
+        CHECK(near(ts[3].arrival, ts[2].arrival + 5.2));
+        auto fresh = buildTargets(c);
+        reschedule(fresh, c, 1.0, 0.0);  // pace 1 keeps the base schedule
+        CHECK(near(fresh[5].arrival, 5 * 2.6 + 3.5) && near(fresh[5].travel, 3.5));
     }
     // Hitbox overlap
     {

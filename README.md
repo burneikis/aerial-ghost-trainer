@@ -42,4 +42,10 @@ Install: copy the DLL into `<BakkesMod>/bakkesmod/plugins/`, then in the F6 cons
 `plugin load aerialghosttrainer` (add the same line to `bakkesmod/cfg/plugins.cfg` to autoload).
 Commands: `agt_start`, `agt_restart`, `agt_pause`, `agt_stop`, `agt_status`.
 Cvars: `agt_difficulty` 0-3, `agt_run_length` 32/64/128/256, `agt_volume`, `agt_pin_camera`,
-`agt_hint_time`, `agt_ghost_style`, `agt_show_stick`, `agt_stick_invert_y`. History: `bakkesmod/data/AerialGhostTrainer/sessions.csv`.
+`agt_hint_time`, `agt_ghost_style`, `agt_show_stick`, `agt_stick_invert_y`, `agt_dynamic` (default 1).
+
+Dynamic timing (default on, `agt_dynamic 0` for the original fixed timings): the run starts at the
+difficulty's interval/travel time, then every hit (Perfect/Great/Good) makes ghosts 5% faster and
+every miss 10% slower (40%..200% of base time, settles near a 65% hit rate). Only ghosts that have
+not spawned yet are re-timed, so nothing in flight jumps. Current speed shows on the HUD status line;
+sessions.csv logs the difficulty as e.g. `Medium dynamic`. History: `bakkesmod/data/AerialGhostTrainer/sessions.csv`.

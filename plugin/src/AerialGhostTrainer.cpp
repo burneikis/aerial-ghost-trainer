@@ -61,6 +61,10 @@ void AerialGhostTrainer::onLoad() {
         .bindTo(muteGhosts_);
     cvarManager->registerCvar("agt_stick_invert_y", "0", "Flip the stick panel vertically", true, true, 0, true, 1)
         .bindTo(invertStickY_);
+    cvarManager->registerCvar("agt_dynamic", "1",
+                              "Dynamic timing: ghosts come faster after hits and slower after misses", true, true, 0,
+                              true, 1)
+        .bindTo(dynamic_);
 
     cvarManager->registerNotifier("agt_start", [this](std::vector<std::string>) { Start(); },
                                   "Start or restart the ghost drill", PERMISSION_ALL);
@@ -138,13 +142,17 @@ void AerialGhostTrainer::SetMessage(const std::string& msg) {
     LOG("[AGT] " + msg);
 }
 
+std::string AerialGhostTrainer::SessionLabel() const {
+    return std::string(difficultyName(cfg_.difficulty)) + (cfg_.dynamic ? " dynamic" : "");
+}
+
 void AerialGhostTrainer::LogStatus() {
     const char* st = state_ == State::Idle ? "idle" : state_ == State::Aligning ? "aligning"
                    : state_ == State::Running ? (pausedNow_ ? "paused" : "running") : "complete";
     char buf[256];
-    std::snprintf(buf, sizeof buf, "[AGT] %s, %s, %d/%d judged, score %llu, accuracy %.1f%%, best combo %d", st,
-                  difficultyName(cfg_.difficulty), stats_.judged, (int)targets_.size(),
-                  (unsigned long long)stats_.score, stats_.accuracy(), stats_.bestCombo);
+    std::snprintf(buf, sizeof buf, "[AGT] %s, %s, %d/%d judged, score %llu, accuracy %.1f%%, best combo %d, speed %.0f%%",
+                  st, SessionLabel().c_str(), stats_.judged, (int)targets_.size(), (unsigned long long)stats_.score,
+                  stats_.accuracy(), stats_.bestCombo, 100.0 / pace_);
     LOG(buf);
     ServerWrapper sw = gameWrapper->GetGameEventAsServer();
     LOG(std::string("[AGT] IsInFreeplay=") + std::to_string(gameWrapper->IsInFreeplay()) +
@@ -201,7 +209,9 @@ void AerialGhostTrainer::Start() {
 
     lastSeed_ = makeSeed(lastSeed_);
     cfg_ = DrillConfig::forDifficulty(*difficulty_, snapRunLength(*runLength_), lastSeed_);
+    cfg_.dynamic = *dynamic_;
     targets_ = buildTargets(cfg_);
+    pace_ = 1.0;
     nextJudge_ = 0;
     stats_ = Stats{};
     clock_ = 0;
@@ -219,7 +229,7 @@ void AerialGhostTrainer::Start() {
         RemoveGhostBots();
     }
     state_ = State::Aligning;
-    SetMessage(std::string("Starting ") + difficultyName(cfg_.difficulty) + ", " +
+    SetMessage(std::string("Starting ") + SessionLabel() + ", " +
                std::to_string(cfg_.targetCount) + " ghosts (seed " + std::to_string(cfg_.seed) + ").");
 }
 
@@ -229,7 +239,7 @@ void AerialGhostTrainer::Stop(bool restore, const std::string& reason) {
     if (state_ == State::Running && !rowWritten_ && stats_.judged > 0) WriteSessionRow("stopped");
     if (stats_.judged > 0) {
         lastSession_ = stats_;
-        lastSessionDifficulty_ = difficultyName(cfg_.difficulty);
+        lastSessionDifficulty_ = SessionLabel();
         haveLastSession_ = true;
     }
     if (restore && InFreeplay()) {
@@ -358,7 +368,7 @@ void AerialGhostTrainer::OnVehicleInput(CarWrapper car, void* params) {
         state_ = State::Complete;
         WriteSessionRow("complete");
         lastSession_ = stats_;
-        lastSessionDifficulty_ = difficultyName(cfg_.difficulty);
+        lastSessionDifficulty_ = SessionLabel();
         haveLastSession_ = true;
         char buf[160];
         std::snprintf(buf, sizeof buf, "Run complete: score %llu, accuracy %.1f%%. Restart for new positions.",
@@ -404,6 +414,10 @@ void AerialGhostTrainer::Judge(Target& t, const Q4& carQ) {
     lastCombo_ = stats_.combo;
     lastJudgeAt_ = Clock::now();
     PlayTierSound(t.tier);
+    if (cfg_.dynamic) {
+        pace_ = nextPace(pace_, t.tier);
+        reschedule(targets_, cfg_, pace_, clock_);
+    }
 }
 
 // ============================================================ camera
@@ -476,7 +490,7 @@ void AerialGhostTrainer::WriteSessionRow(const char* outcome) {
         std::strftime(ts, sizeof ts, "%Y-%m-%dT%H:%M:%SZ", &tm);
         char acc[32];
         std::snprintf(acc, sizeof acc, "%.2f", stats_.accuracy());
-        out << ts << ',' << outcome << ',' << difficultyName(cfg_.difficulty) << ',' << cfg_.seed << ','
+        out << ts << ',' << outcome << ',' << SessionLabel() << ',' << cfg_.seed << ','
             << cfg_.targetCount << ',' << stats_.judged << ',' << stats_.score << ',' << acc << ','
             << stats_.bestCombo << ',' << stats_.perfect << ',' << stats_.great << ',' << stats_.good << ','
             << stats_.miss << ',' << hitches_ << '\n';
@@ -504,6 +518,8 @@ void AerialGhostTrainer::PublishSnapshot() {
     snap_.status = message_;
     snap_.stats = stats_;
     snap_.total = (int)targets_.size();
+    snap_.dynamic = cfg_.dynamic;
+    snap_.pace = pace_;
     snap_.haveLast = haveLastSession_;
     snap_.last = lastSession_;
     snap_.lastDifficulty = lastSessionDifficulty_;
@@ -542,6 +558,12 @@ void AerialGhostTrainer::RenderSettings() {
         int v = gs;
         gameWrapper->Execute([this, v](GameWrapper*) { cvarManager->getCvar("agt_ghost_style").setValue(v); });
     }
+    bool dyn = *dynamic_;
+    if (ImGui::Checkbox("Dynamic timing", &dyn))
+        gameWrapper->Execute([this, dyn](GameWrapper*) { cvarManager->getCvar("agt_dynamic").setValue(dyn); });
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Starts at the difficulty's timing. Each hit brings ghosts 5%% faster,\n"
+                          "each miss 10%% slower (range %.0f%% to %.0f%% speed).", 100.0 / kPaceMax, 100.0 / kPaceMin);
     ImGui::TextDisabled("New settings apply at restart.");
 
     float vol = *volume_;
@@ -576,6 +598,7 @@ void AerialGhostTrainer::RenderSettings() {
         ImGui::Text("Score %llu  |  Accuracy %.1f%%  |  Combo %d (best %d)  |  %d / %d",
                     (unsigned long long)s.stats.score, s.stats.accuracy(), s.stats.combo, s.stats.bestCombo,
                     s.stats.judged, s.total);
+        if (s.dynamic) ImGui::Text("Dynamic speed %.0f%%", 100.0 / s.pace);
     }
     if (s.haveLast) {
         ImGui::Separator();

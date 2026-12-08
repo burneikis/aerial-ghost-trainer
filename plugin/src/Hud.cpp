@@ -199,9 +199,9 @@ void AerialGhostTrainer::DrawWorld(CanvasWrapper& c) {
         for (size_t i = std::min(nextJudge_ + 6, targets_.size()); i-- > nextJudge_;) {
             const Target& t = targets_[i];
             V3 off;
-            if (!ghostOffset(t, cfg_.travelTime, clock_, off)) continue;
+            if (!ghostOffset(t, clock_, off)) continue;
             if (!WireframesWanted() && botsShowing && !GhostTouchesCar(t)) continue;
-            double age = clock_ - (t.arrival - cfg_.travelTime);
+            double age = clock_ - (t.arrival - t.travel);
             float a = (float)std::clamp(age / 0.25, 0.0, 1.0) * 0.92f;
             drawCarBox(c, pr, ctr + off, t.orientation, withAlpha(kCyan, a), BoxStyle::Solid, u);
         }
@@ -276,11 +276,15 @@ void AerialGhostTrainer::DrawHud(CanvasWrapper& c) {
     } else if (nextJudge_ < targets_.size()) {
         const Target& t = targets_[nextJudge_];
         double left = t.arrival - clock_;
-        if (left > cfg_.travelTime) status = "BETWEEN TARGETS";
+        if (left > t.travel) status = "BETWEEN TARGETS";
         else {
             std::snprintf(buf, sizeof buf, "MATCH GHOST %d  IN  %.1f s", (int)nextJudge_ + 1, std::max(0.0, left));
             status = buf;
         }
+    }
+    if (cfg_.dynamic && state_ != State::Aligning) {
+        std::snprintf(buf, sizeof buf, "   |   SPEED %.0f%%", 100.0 / pace_);
+        status += buf;
     }
     text(W / 2, by + bh + 8 * s, status, 19 * s, kWhite, 1);
     float msgAge = std::chrono::duration<float>(Clock::now() - messageAt_).count();
