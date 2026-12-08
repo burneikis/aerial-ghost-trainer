@@ -142,7 +142,9 @@ double angleBetweenDeg(const Q4& a, const Q4& b);
 // and to stop the swing there. noseSteer is a PD steering law that does exactly that; planTornado
 // compares the options for the next moment (steer, neutral, keep the previous advice), each followed
 // by steering, and prefers neutral / no change when they are about as good.
-void noseSteer(const AirState& s, const V3& noseTarget, const V3& sgn, double& pitch, double& yaw);
+// stickHalf restricts the stick: 0 anywhere, +1 right half only (yaw >= 0), -1 left half only (yaw <= 0).
+// The roll keeps turning the car, so a direction on the forbidden side comes round to the allowed one.
+void noseSteer(const AirState& s, const V3& noseTarget, const V3& sgn, double& pitch, double& yaw, int stickHalf = 0);
 struct TornadoPlan {
     bool valid = false;
     double pitch = 0, yaw = 0;  // stick to hold now (input space), exactly 0,0 = neutral
@@ -152,7 +154,7 @@ struct TornadoPlan {
     bool neutralNow() const { return pitch == 0 && yaw == 0; }
 };
 TornadoPlan planTornado(const AirState& now, const Q4& target, double timeLeft, double roll, const V3& sgn,
-                        const TornadoPlan* previous = nullptr);
+                        const TornadoPlan* previous = nullptr, int stickHalf = 0);
 
 struct Errors { double pointing, twist, total; };  // degrees
 Errors orientationErrors(const Q4& car, const Q4& target);

@@ -168,6 +168,20 @@ int main() {
                 TornadoPlan p = planTornado(AirState{}, tg, 2.0, -1, sgn);
                 CHECK(p.valid && !p.neutralNow() && p.error < 5.0 && p.alignedIn > 0 && p.alignedIn < 2.0);
             }
+        // Half-stick modes: never suggest the forbidden side, still line up.
+        for (int half : {1, -1})
+            for (V3 ax : {V3{0, 1, 0}, V3{0, 0, 1}, V3{0, 0, -1}}) {
+                AirState st;
+                Q4 tg = Q4::axisAngleDeg(ax, 90);
+                TornadoPlan prev;
+                bool ok = true;
+                for (int i = 0; i < 300; ++i) {  // follow the advice for 2.5 s at 120 Hz
+                    prev = planTornado(st, tg, 2.5 - i / 120.0, -half, sgn, &prev, half);
+                    if (half * prev.yaw < 0) ok = false;
+                    airStep(st, {(double)-half, prev.pitch, prev.yaw}, sgn, 1.0 / 120);
+                }
+                CHECK(ok && prev.error < 10.0);
+            }
         // Already facing it (other twist): neutral.
         {
             AirState s0;

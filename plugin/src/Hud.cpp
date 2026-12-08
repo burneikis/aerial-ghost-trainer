@@ -251,6 +251,16 @@ void AerialGhostTrainer::DrawTornadoGuide(CanvasWrapper& c, const void* projecto
     };
 
     circle(c, P, R, 1.2f * u, withAlpha(kWhite, 0.22f), 64);
+    if (int half = TornadoStickHalf()) {  // usable half: brighter arc + divider; other half dimmed
+        line(c, Vector2F{P.X, P.Y - R}, Vector2F{P.X, P.Y + R}, 1.5f * u, withAlpha(kWhite, 0.35f));
+        const int seg = 32;
+        for (int i = 0; i < seg; ++i) {
+            float a0 = (float)(kPi * (i / (double)seg - 0.5)), a1 = (float)(kPi * ((i + 1) / (double)seg - 0.5));
+            line(c, Vector2F{P.X + half * R * std::cos(a0), P.Y + R * std::sin(a0)},
+                 Vector2F{P.X + half * R * std::cos(a1), P.Y + R * std::sin(a1)}, 2.5f * u, withAlpha(kCyan, 0.45f));
+        }
+        if (half * inYaw_ < -0.25f) label(P.X, P.Y - R - 30 * u, half > 0 ? "RIGHT HALF ONLY" : "LEFT HALF ONLY", kPink);
+    }
     if (neutral) {
         circle(c, P, 16 * u, 3.f * u, col, 28);
         disc(c, P, 6 * u, col);
@@ -398,7 +408,7 @@ void AerialGhostTrainer::DrawStickPanel(CanvasWrapper& c, float x, float y, floa
     const Target& t = targets_[nextJudge_];
     const V3 sg = InputSigns();  // input = sgn * local rotation
     auto sgn = [&](int i) { return i == 0 ? sg.x : i == 1 ? sg.y : sg.z; };
-    const int mode = std::clamp(*airRollMode_, 0, 5);
+    const int mode = std::clamp(*airRollMode_, 0, 7);
     const bool tornado = mode >= 4;
     const bool freeRoll = mode == 3;
     // Left air roll is input -1, i.e. local rotation sign -sgn(0); right is +sgn(0).

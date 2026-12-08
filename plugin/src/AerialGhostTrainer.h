@@ -47,7 +47,8 @@ private:
     void LearnInputSigns(const ControllerInput& in, const agt::Q4& q, double dt);
     agt::V3 InputSigns() const;  // input -> local rotation sign per axis (roll, pitch, yaw)
     bool TornadoMode() const { return *airRollMode_ >= 4; }
-    double TornadoRoll() const { return *airRollMode_ == 5 ? 1.0 : -1.0; }  // air roll left = roll input -1
+    double TornadoRoll() const { return *airRollMode_ == 5 || *airRollMode_ == 7 ? 1.0 : -1.0; }  // left = -1
+    int TornadoStickHalf() const { return *airRollMode_ == 6 ? 1 : *airRollMode_ == 7 ? -1 : 0; }  // +1 right half
     void UpdateTornadoPlan();
     bool BallCamOn();
     void SetBallCam(bool on);
@@ -97,7 +98,8 @@ private:
     std::shared_ptr<float> hintTime_ = std::make_shared<float>(1.2f);
     std::shared_ptr<bool> showStick_ = std::make_shared<bool>(true);
     std::shared_ptr<int> airRollMode_ = std::make_shared<int>(0);  // 0 DAR both, 1 left only, 2 right only, 3 free,
-    // 4 tornado (air roll left always held), 5 tornado (air roll right always held)
+    // 4 tornado (air roll left always held), 5 tornado (air roll right always held),
+    // 6 tornado left + right half of the stick only, 7 tornado right + left half only
     std::shared_ptr<bool> invertStickY_ = std::make_shared<bool>(false);
     std::shared_ptr<bool> muteGhosts_ = std::make_shared<bool>(true);
     std::shared_ptr<int> ghostStyle_ = std::make_shared<int>(0);  // 0 bot cars, 1 wireframes, 2 both

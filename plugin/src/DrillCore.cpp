@@ -177,7 +177,7 @@ V3 coastRotation(const V3& w) {
     return {w.x / kAirDamping.x, w.y / kAirDamping.y, w.z / kAirDamping.z};
 }
 
-void noseSteer(const AirState& s, const V3& fT, const V3& sgn, double& pitch, double& yaw) {
+void noseSteer(const AirState& s, const V3& fT, const V3& sgn, double& pitch, double& yaw, int stickHalf) {
     const double kP = 5.0, kD = 2.0, kMaxSwing = 2.5;  // tuned in sim: 30-150 deg turns settle in ~1 s
     V3 f = s.q.rotate({1, 0, 0});
     V3 axis = f.cross(fT);
@@ -194,12 +194,13 @@ void noseSteer(const AirState& s, const V3& fT, const V3& sgn, double& pitch, do
     }
     pitch = (wantP - s.w.y) * kD;
     yaw = (wantY - s.w.z) * kD;
+    if (stickHalf * yaw < 0) yaw = 0;  // forbidden side: keep only the up/down part
     double r = std::hypot(pitch, yaw);
     if (r > 1.0) { pitch /= r; yaw /= r; }
 }
 
 TornadoPlan planTornado(const AirState& now, const Q4& target, double timeLeft, double roll, const V3& sgn,
-                        const TornadoPlan* previous) {
+                        const TornadoPlan* previous, int stickHalf) {
     TornadoPlan plan;
     const double dt = 1.0 / 60.0, maxHorizon = 4.0, kFirst = 0.2;
     const int N = std::max(1, (int)std::ceil(std::clamp(timeLeft, 0.0, maxHorizon) / dt));
@@ -219,7 +220,7 @@ TornadoPlan planTornado(const AirState& now, const Q4& target, double timeLeft, 
         double acc = 0, aligned = pointErr(now.q) <= 10 ? 0.0 : -1.0;
         for (int i = 0; i < N; ++i) {
             double sp = p, sy = y;
-            if (i >= K) noseSteer(st, fT, sgn, sp, sy);
+            if (i >= K) noseSteer(st, fT, sgn, sp, sy, stickHalf);
             airStep(st, {roll, sp, sy}, sgn, dt);
             double e = pointErr(st.q);
             acc += std::max(0.0, e - kOk);
@@ -232,11 +233,11 @@ TornadoPlan planTornado(const AirState& now, const Q4& target, double timeLeft, 
     };
 
     double sp, sy;
-    noseSteer(now, fT, sgn, sp, sy);
+    noseSteer(now, fT, sgn, sp, sy, stickHalf);
     if (std::hypot(sp, sy) < 0.12) sp = sy = 0;  // tiny corrections: just hold neutral
     struct Option { double p, y; };
     std::vector<Option> options{{sp, sy}, {0, 0}};
-    if (previous && previous->valid) options.push_back({previous->pitch, previous->yaw});
+    if (previous && previous->valid && stickHalf * previous->yaw >= 0) options.push_back({previous->pitch, previous->yaw});
     double best = 1e18;
     for (const Option& o : options) {
         Result r = simulate(o.p, o.y);

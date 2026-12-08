@@ -61,8 +61,9 @@ void AerialGhostTrainer::onLoad() {
         .bindTo(muteGhosts_);
     cvarManager->registerCvar("agt_air_roll_mode", "0",
                               "Suggested input air roll: 0 directional both ways, 1 left only, 2 right only, 3 free air "
-                              "roll, 4 tornado spin holding air roll left, 5 tornado spin holding air roll right",
-                              true, true, 0, true, 5)
+                              "roll, 4 tornado spin holding air roll left, 5 tornado spin holding air roll right, 6 tornado "
+                              "left with right half of the stick only, 7 tornado right with left half only",
+                              true, true, 0, true, 7)
         .bindTo(airRollMode_);
     cvarManager->registerCvar("agt_stick_invert_y", "0", "Flip the stick panel vertically", true, true, 0, true, 1)
         .bindTo(invertStickY_);
@@ -420,7 +421,7 @@ void AerialGhostTrainer::UpdateTornadoPlan() {
     const V3 sg = InputSigns();
     AirState now{carQ_, {sg.x * omegaLocal_.x, sg.y * omegaLocal_.y, sg.z * omegaLocal_.z}};
     TornadoPlan prev = tornadoTarget_ == nextJudge_ ? tornado_ : TornadoPlan{};
-    tornado_ = planTornado(now, t.orientation, t.arrival - clock_, TornadoRoll(), sg, &prev);
+    tornado_ = planTornado(now, t.orientation, t.arrival - clock_, TornadoRoll(), sg, &prev, TornadoStickHalf());
     tornadoTarget_ = nextJudge_;
 }
 
@@ -626,9 +627,11 @@ void AerialGhostTrainer::RenderSettings() {
     static const char* rollModes[] = {"Directional air roll, both directions", "Air roll left only",
                                       "Air roll right only", "Free air roll (analog)",
                                       "Tornado spin: always hold air roll left",
-                                      "Tornado spin: always hold air roll right"};
-    int rm = std::clamp(*airRollMode_, 0, 5);
-    if (ImGui::Combo("Air roll", &rm, rollModes, 6)) {
+                                      "Tornado spin: always hold air roll right",
+                                      "Tornado spin: air roll left, right half of stick",
+                                      "Tornado spin: air roll right, left half of stick"};
+    int rm = std::clamp(*airRollMode_, 0, 7);
+    if (ImGui::Combo("Air roll", &rm, rollModes, 8)) {
         int v = rm;
         gameWrapper->Execute([this, v](GameWrapper*) { cvarManager->getCvar("agt_air_roll_mode").setValue(v); });
     }
@@ -640,7 +643,9 @@ void AerialGhostTrainer::RenderSettings() {
                           "Tornado spin: keep air roll held the whole time. A plain roll spins around\n"
                           "your nose without moving it, so the stick is only for swinging the nose onto\n"
                           "the ghost's and stopping it there. The ring around your car shows where to\n"
-                          "push right now (or STICK NEUTRAL). Only the nose direction is judged.");
+                          "push right now (or STICK NEUTRAL). Only the nose direction is judged.\n"
+                          "Half-stick modes only use up, down and the side opposite your roll\n"
+                          "(and anything in between); the roll brings the nose round to that side.");
     bool inv = *invertStickY_;
     if (ImGui::Checkbox("Flip stick Y", &inv))
         gameWrapper->Execute([this, inv](GameWrapper*) { cvarManager->getCvar("agt_stick_invert_y").setValue(inv); });
