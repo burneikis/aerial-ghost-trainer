@@ -229,7 +229,7 @@ void AerialGhostTrainer::DrawTornadoGuide(CanvasWrapper& c, const void* projecto
     const Projector& pr = *static_cast<const Projector*>(projector);
     Vector2F P;
     if (!pr.project(ctr + carQ_.rotate(hitboxOffset_), P)) return;
-    const float R = 125 * u, fy = *invertStickY_ ? 1.f : -1.f;
+    const float R = 125 * u, fy = *invertStickY_ ? -1.f : 1.f;
     auto at = [&](double pitch, double yaw) {
         return Vector2F{P.X + (float)yaw * R, P.Y + fy * (float)pitch * R};
     };
@@ -440,7 +440,7 @@ void AerialGhostTrainer::DrawStickPanel(CanvasWrapper& c, float x, float y, floa
     circle(c, ctr, R, 1.5f * s, withAlpha(kWhite, 0.6f));
     line(c, Vector2F{ctr.X - R, ctr.Y}, Vector2F{ctr.X + R, ctr.Y}, 1.f, withAlpha(kWhite, 0.2f));
     line(c, Vector2F{ctr.X, ctr.Y - R}, Vector2F{ctr.X, ctr.Y + R}, 1.f, withAlpha(kWhite, 0.2f));
-    const float fy = *invertStickY_ ? 1.f : -1.f;
+    const float fy = *invertStickY_ ? -1.f : 1.f;
     Vector2F you{ctr.X + inYaw_ * R, ctr.Y + fy * inPitch_ * R};
     Vector2F sug{ctr.X + sYaw * R, ctr.Y + fy * sPitch * R};
     line(c, ctr, sug, 1.5f * s, withAlpha(kCyan, 0.7f));
